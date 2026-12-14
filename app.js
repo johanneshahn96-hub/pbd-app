@@ -1,0 +1,360 @@
+"use strict";
+// PbD-Web-App: Signale, Journal, Import, Push. Daten über /api (Zugangscode im Header).
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const LS = { key: "pbd_key", state: "pbd_state" };
+const API = "https://yeksfznkywqxqvhirenw.supabase.co/functions/v1/pbd-api"; // Supabase Edge Function
+let KEY = localStorage.getItem(LS.key) || "";
+let DATA = JSON.parse(localStorage.getItem(LS.state) || "null");
+const WIN_DAYS = { future: 3, stock: 15 }; // Zeitfenster Signal -> Trade-Eröffnung für die Zuordnung
+
+// ---------- Hilfen
+const nf = (v, d = 2) => v == null || v === "" || isNaN(v) ? "–" :
+  Number(v).toLocaleString("de-DE", { maximumFractionDigits: d });
+const dt = (iso) => iso ? new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "–";
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const dirSign = (d) => (d === "short" ? -1 : 1);
+function parseNum(v) {
+  if (v == null || v === "") return null;
+  if (typeof v === "number") return v;
+  let s = String(v).trim().replace(/\s|€| /g, "");
+  if (s.includes(",") && s.includes(".")) s = s.lastIndexOf(",") > s.lastIndexOf(".") ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+  else if (s.includes(",")) s = s.replace(",", ".");
+  const n = parseFloat(s);
+  return isNaN(n) ? null : n;
+}
+function parseDate(v) {
+  if (v == null || v === "") return null;
+  if (v instanceof Date) return isNaN(v) ? null : v.toISOString();
+  if (typeof v === "number") return new Date(Math.round((v - 25569) * 864e5)).toISOString(); // Excel-Seriennummer
+  const s = String(v).trim();
+  let m = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})(?:[ ,T]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    return new Date(y, m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).toISOString();
+  }
+  m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) return new Date(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).toISOString();
+  const d = new Date(s);
+  return isNaN(d) ? null : d.toISOString();
+}
+const toLocalInput = (iso) => { if (!iso) return ""; const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
+const fromLocalInput = (v) => (v ? new Date(v).toISOString() : null);
+
+async function api(path, opts = {}) {
+  const r = await fetch(`${API}/${path}`, { ...opts, headers: { "content-type": "application/json", "x-pbd-key": KEY, ...(opts.headers || {}) } });
+  if (r.status === 401) { showLogin("Zugangscode ungültig."); throw new Error("401"); }
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.json();
+}
+
+// ---------- Laden / Anmelden
+function showLogin(msg = "") {
+  $("#login").hidden = false; $$(".tab").forEach((t) => (t.hidden = true)); $("#loginErr").textContent = msg;
+}
+async function load() {
+  if (!KEY) return showLogin();
+  $("#scanInfo").textContent = "lädt …";
+  try {
+    DATA = await api("state");
+    localStorage.setItem(LS.state, JSON.stringify(DATA));
+    $("#login").hidden = true;
+    if ($$(".tab").every((t) => t.hidden)) showTab("signals");
+  } catch (e) {
+    if (e.message !== "401") $("#scanInfo").textContent = "offline – letzter Stand";
+  }
+  render();
+}
+function allSignals() {
+  const out = [];
+  for (const g of Object.values(DATA?.groups || {})) for (const s of g?.signals || []) out.push(s);
+  const seen = new Set();
+  return out.filter((s) => !seen.has(s.id) && seen.add(s.id)).sort((a, b) => b.time.localeCompare(a.time));
+}
+const trades = () => DATA?.trades || [];
+
+// ---------- Darstellung
+function render() {
+  if (!DATA) return;
+  const gens = Object.entries(DATA.groups || {}).map(([k, g]) => `${k === "futures" ? "Index" : k === "stocks" ? "Aktien" : k} ${dt(g?.generated_at)}`);
+  $("#scanInfo").textContent = gens.length ? `Scan: ${gens.join(" · ")}` : "noch kein Scan";
+  renderSignals(); renderInstruments(); renderTrades(); renderSettings();
+}
+function badge(s) {
+  const cls = ["Ziel"].includes(s.status) ? "win" : ["SL", "SL nach TP1"].includes(s.status) ? "loss" : s.closed ? "" : "run";
+  return `<span class="badge ${cls}">${esc(s.status)}${s.r_now != null ? ` · ${nf(s.r_now, 1)} R` : ""}</span>`;
+}
+function renderSignals() {
+  const onlyOpen = $("#fOpen").checked, kind = $("#fKind").value;
+  const hl = decodeURIComponent((location.hash.match(/sig=([^&]+)/) || [])[1] || "");
+  const list = allSignals().filter((s) => (!onlyOpen || !s.closed || s.id === hl) && (!kind || s.kind === kind));
+  $("#signals").innerHTML = list.length ? list.map((s) => `
+    <div class="card ${s.direction} ${s.closed ? "closed" : ""} ${s.id === hl ? "hl" : ""}" data-id="${esc(s.id)}">
+      <div class="top"><div class="t">${s.direction === "long" ? "▲ Long" : "▼ Short"} ${esc(s.cfd)} · ${esc(s.setup)}</div>${badge(s)}</div>
+      <div class="sub">${dt(s.time)} · ${esc(s.plan)} · Box ${esc(s.shape)} an ${esc((s.zone || "–").toUpperCase())}${s.entry_limit != null ? ` · Limit ${nf(s.entry_limit)}` : ""}</div>
+      <div class="kv">
+        <div><span>Entry</span>${nf(s.entry)}</div><div><span>SL</span>${nf(s.sl)}</div>
+        <div><span>TP1</span>${nf(s.tp1)}</div><div><span>Ziel</span>${nf(s.tp3)}</div>
+        <div><span>CRV</span>${nf(s.crv, 1)}</div><div><span>Lots</span>${s.lots != null ? nf(s.lots, 3) + (s.lots_ok === false ? " ⚠︎" : "") : "–"}</div>
+        <div><span>Risiko €</span>${nf(s.risk_eur, 0)}</div><div><span>Margin €</span>${nf(s.margin_eur, 0)}</div>
+        <div><span>TP2</span>${nf(s.tp2)}</div><div><span>Swap/Nacht</span>${nf(s.swap_night_eur)}</div>
+        <div><span>Kurs</span>${nf(s.last)}</div><div><span>Risiko Pkt</span>${nf(s.risk_pts)}</div>
+      </div>
+      <div class="row"><button class="take">Trade eröffnet</button></div>
+    </div>`).join("") : `<p class="muted">Keine ${onlyOpen ? "aktiven " : ""}Signale.</p>`;
+  $$("#signals .take").forEach((b) => b.onclick = () => {
+    const s = allSignals().find((x) => x.id === b.closest(".card").dataset.id);
+    openTrade({ id: `m-${Date.now()}`, cfd: s.cfd, direction: s.direction, lots: s.lots, open_time: new Date().toISOString(),
+      open_price: s.entry, sl: s.sl, tp: s.tp3, signal_id: s.id, setup: s.setup, source: "manuell" }, true);
+  });
+  if (hl) document.querySelector(".card.hl")?.scrollIntoView({ block: "center" });
+}
+function renderInstruments() {
+  const rows = [];
+  for (const [k, g] of Object.entries(DATA.groups || {})) {
+    for (const i of g?.instruments || []) rows.push(`<tr><td>${esc(i.cfd)}</td><td>${nf(i.last)}</td><td>${dt(i.last_bar)}</td><td>${i.bars}</td></tr>`);
+    for (const e of g?.errors || []) rows.push(`<tr><td colspan="4" class="err">${esc(e)}</td></tr>`);
+    if (g?.run?.url) rows.push(`<tr><td colspan="4"><a href="${esc(g.run.url)}">GitHub-Lauf ${esc(k)}</a></td></tr>`);
+  }
+  $("#instruments").innerHTML = `<div class="scroll"><table><tr><th>CFD</th><th>Kurs</th><th>letzte Bar</th><th>Bars</th></tr>${rows.join("")}</table></div>`;
+}
+function tradeR(t) {
+  const risk = Math.abs((t.open_price ?? NaN) - (t.sl ?? NaN));
+  if (!risk || t.close_price == null) return null;
+  return (t.close_price - t.open_price) * dirSign(t.direction) / risk;
+}
+const isOpen = (t) => t.close_price == null && !t.close_time;
+function tradeCard(t) {
+  const r = tradeR(t), p = parseNum(t.profit_eur);
+  const sig = allSignals().find((s) => s.id === t.signal_id);
+  return `<div class="card ${t.direction}" data-id="${esc(t.id)}">
+    <div class="top"><div class="t">${t.direction === "long" ? "▲" : "▼"} ${esc(t.cfd)} · ${nf(t.lots, 3)} Lot</div>
+      <span class="badge">${esc(t.setup || "ohne Setup")}</span></div>
+    <div class="sub">${dt(t.open_time)} @ ${nf(t.open_price)}${t.close_time || t.close_price != null ? ` → ${dt(t.close_time)} @ ${nf(t.close_price)}` : ""}${t.source === "xStation" ? " · xStation" : ""}</div>
+    <div class="kv">
+      <div><span>SL</span>${nf(t.sl)}</div><div><span>TP</span>${nf(t.tp)}</div>
+      <div><span>Ergebnis €</span><b class="${p > 0 ? "pos" : p < 0 ? "neg" : ""}">${nf(p)}</b></div><div><span>R</span>${nf(r, 2)}</div>
+      ${isOpen(t) && sig ? `<div><span>Kurs</span>${nf(sig.last)}</div><div><span>Signal</span>${esc(sig.status)}</div>` : ""}
+      <div><span>Regeln</span>${t.rule_ok === "1" || t.rule_ok === true ? "✓" : t.rule_ok === "0" || t.rule_ok === false ? "✗" : "–"}</div>
+    </div></div>`;
+}
+function renderTrades() {
+  const ts = [...trades()].sort((a, b) => (b.close_time || b.open_time || "").localeCompare(a.close_time || a.open_time || ""));
+  const open = ts.filter(isOpen), closed = ts.filter((t) => !isOpen(t));
+  $("#openTrades").innerHTML = open.map(tradeCard).join("") || `<p class="muted">keine</p>`;
+  $("#closedTrades").innerHTML = closed.map(tradeCard).join("") || `<p class="muted">keine</p>`;
+  $$("#tab-trades .card").forEach((c) => c.onclick = () => openTrade(trades().find((t) => t.id === c.dataset.id)));
+  const pl = closed.map((t) => parseNum(t.profit_eur)).filter((x) => x != null);
+  const rs = closed.map(tradeR).filter((x) => x != null);
+  const withSetup = closed.filter((t) => t.signal_id).length;
+  const rated = closed.filter((t) => t.rule_ok === "1" || t.rule_ok === "0" || typeof t.rule_ok === "boolean");
+  const ok = rated.filter((t) => t.rule_ok === "1" || t.rule_ok === true).length;
+  const sum = pl.reduce((a, b) => a + b, 0);
+  $("#stats").innerHTML = `<div class="stats">
+    <div><b>${closed.length}</b><span>geschlossen</span></div>
+    <div><b>${pl.length ? nf(100 * pl.filter((x) => x > 0).length / pl.length, 0) + " %" : "–"}</b><span>Trefferquote</span></div>
+    <div><b class="${sum >= 0 ? "pos" : "neg"}">${nf(sum, 0)} €</b><span>Summe netto</span></div>
+    <div><b>${rs.length ? nf(rs.reduce((a, b) => a + b, 0) / rs.length, 2) : "–"}</b><span>Ø R</span></div>
+    <div><b>${closed.length ? nf(100 * withSetup / closed.length, 0) + " %" : "–"}</b><span>mit Setup</span></div>
+    <div><b>${rated.length ? nf(100 * ok / rated.length, 0) + " %" : "–"}</b><span>Regeltreue (Ziel &gt; 90 %)</span></div>
+  </div>`;
+}
+
+// ---------- Trade-Dialog
+let editing = null;
+function signalOptions(t) {
+  const sigs = allSignals().filter((s) => !t.cfd || s.cfd.toUpperCase() === String(t.cfd).toUpperCase());
+  return `<option value="">ohne Setup</option>` + sigs.map((s) =>
+    `<option value="${esc(s.id)}" ${s.id === t.signal_id ? "selected" : ""}>${esc(s.setup)} ${s.direction} ${dt(s.time)} (E ${nf(s.entry)})</option>`).join("");
+}
+function openTrade(t, isNew = false) {
+  editing = { ...t };
+  const f = $("#tradeForm");
+  $("#tradeTitle").textContent = isNew ? "Neuer Trade" : "Trade";
+  for (const k of ["cfd", "direction", "lots", "open_price", "sl", "tp", "close_price", "profit_eur", "swap_eur", "notes"]) f[k].value = t[k] ?? "";
+  f.rule_ok.value = t.rule_ok === true ? "1" : t.rule_ok === false ? "0" : (t.rule_ok ?? "");
+  f.open_time.value = toLocalInput(t.open_time); f.close_time.value = toLocalInput(t.close_time);
+  f.signal_id.innerHTML = signalOptions(t);
+  $("#tradeDelete").hidden = isNew;
+  $("#tradeDlg").showModal();
+}
+$("#tradeForm").cfd.addEventListener("change", (e) => { $("#tradeForm").signal_id.innerHTML = signalOptions({ ...editing, cfd: e.target.value }); });
+$("#tradeDlg").addEventListener("close", async () => {
+  const act = $("#tradeDlg").returnValue, f = $("#tradeForm");
+  if (!editing) return;
+  if (act === "delete") {
+    if (!confirm("Trade löschen?")) return;
+    await api(`trades/${encodeURIComponent(editing.id)}`, { method: "DELETE" });
+  } else if (act === "save") {
+    const t = { ...editing, cfd: f.cfd.value.trim().toUpperCase(), direction: f.direction.value, notes: f.notes.value, rule_ok: f.rule_ok.value };
+    for (const k of ["lots", "open_price", "sl", "tp", "close_price", "profit_eur", "swap_eur"]) t[k] = parseNum(f[k].value);
+    t.open_time = fromLocalInput(f.open_time.value); t.close_time = fromLocalInput(f.close_time.value);
+    t.signal_id = f.signal_id.value || null;
+    const s = allSignals().find((x) => x.id === t.signal_id);
+    t.setup = s ? s.setup : "ohne Setup";
+    if (s && t.sl == null) t.sl = s.sl; // Plan-SL aus dem Signal
+    await api("trades", { method: "POST", body: JSON.stringify({ trades: [t] }) });
+  } else return;
+  editing = null; load();
+});
+$("#newTrade").onclick = () => openTrade({ id: `m-${Date.now()}`, direction: "long", open_time: new Date().toISOString(), source: "manuell" }, true);
+
+// ---------- Import (xStation-Export oder eingefügte Tabelle)
+const COLS = {
+  position: ["position", "pos", "order", "ticket", "id", "positions-id", "position id"],
+  cfd: ["symbol", "instrument", "markt", "market"],
+  type: ["type", "typ", "side", "richtung", "direction", "kauf/verkauf"],
+  lots: ["volume", "volumen", "lots", "lot", "menge", "größe", "size"],
+  open_time: ["open time", "eröffnungszeit", "open time (utc)", "opening time", "öffnungszeit", "eröffnet", "open date"],
+  open_price: ["open price", "eröffnungskurs", "opening price", "öffnungskurs", "einstiegskurs", "kurs eröffnung"],
+  close_time: ["close time", "schlusszeit", "closing time", "schließzeit", "geschlossen", "close date", "schliessungszeit"],
+  close_price: ["close price", "schlusskurs", "closing price", "schließkurs", "ausstiegskurs", "kurs schließung"],
+  profit_eur: ["net profit", "nettogewinn", "netto", "profit", "gewinn", "gewinn/verlust", "p/l", "gross p/l", "ergebnis"],
+  swap_eur: ["swap", "swaps", "rollover"],
+  commission_eur: ["commission", "kommission", "provision"],
+  sl: ["sl", "stop loss", "stop-loss"],
+  tp: ["tp", "take profit", "take-profit"],
+  notes: ["comment", "kommentar"],
+};
+const norm = (h) => String(h ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+function mapHeader(hdr) {
+  const n = hdr.map(norm), map = {};
+  for (const [k, names] of Object.entries(COLS)) {
+    let i = n.findIndex((h) => names.includes(h));
+    if (i < 0) i = n.findIndex((h) => names.some((x) => x.length > 3 && h.startsWith(x)));
+    if (i >= 0 && !Object.values(map).includes(i)) map[k] = i;
+  }
+  return map;
+}
+function findHeaderRow(rows) {
+  for (let i = 0; i < Math.min(rows.length, 40); i++) {
+    const m = mapHeader(rows[i] || []);
+    if (m.cfd != null && (m.open_price != null || m.open_time != null)) return i;
+  }
+  return -1;
+}
+function matchSignal(t) {
+  const ot = Date.parse(t.open_time);
+  if (!ot) return null;
+  let best = null;
+  for (const s of allSignals()) {
+    if (s.cfd.toUpperCase() !== t.cfd || s.direction !== t.direction) continue;
+    const st = Date.parse(s.time), win = (WIN_DAYS[s.kind] || 3) * 864e5;
+    if (ot >= st - 36e5 && ot <= st + win && (!best || st > Date.parse(best.time))) best = s;
+  }
+  return best;
+}
+function rowsToTrades(rows) {
+  const hi = findHeaderRow(rows);
+  if (hi < 0) throw new Error("Kopfzeile nicht erkannt (braucht mindestens Symbol und Eröffnungskurs/-zeit).");
+  const m = mapHeader(rows[hi]), out = [];
+  const get = (r, k) => (m[k] != null ? r[m[k]] : null);
+  for (const r of rows.slice(hi + 1)) {
+    const cfd = String(get(r, "cfd") ?? "").trim().toUpperCase();
+    if (!cfd || /^(total|summe|gesamt)/i.test(cfd)) continue;
+    const ty = norm(get(r, "type"));
+    const direction = /sell|verkauf|short/.test(ty) ? "short" : "long";
+    const t = {
+      cfd, direction, lots: parseNum(get(r, "lots")), open_time: parseDate(get(r, "open_time")), open_price: parseNum(get(r, "open_price")),
+      close_time: parseDate(get(r, "close_time")), close_price: parseNum(get(r, "close_price")), profit_eur: parseNum(get(r, "profit_eur")),
+      swap_eur: parseNum(get(r, "swap_eur")), commission_eur: parseNum(get(r, "commission_eur")), sl: parseNum(get(r, "sl")), tp: parseNum(get(r, "tp")),
+      notes: get(r, "notes") ? String(get(r, "notes")) : undefined, position: get(r, "position") != null ? String(get(r, "position")) : undefined, source: "xStation",
+    };
+    if (t.open_price == null && t.open_time == null) continue;
+    t.id = t.position ? `xs-${t.position}` : `xs-${cfd}-${t.open_time}-${t.open_price}`;
+    const old = trades().find((x) => x.id === t.id);
+    if (old) { for (const k of ["signal_id", "setup", "rule_ok", "notes", "sl", "tp"]) if (t[k] == null && old[k] != null) t[k] = old[k]; }
+    if (!t.signal_id) { const s = matchSignal(t); t.signal_id = s ? s.id : null; t.setup = s ? s.setup : "ohne Setup"; if (s && t.sl == null) t.sl = s.sl; }
+    out.push(t);
+  }
+  return { trades: out, mapped: Object.keys(m) };
+}
+let importRows = null;
+function preview(res) {
+  importRows = res.trades;
+  $("#importPreview").innerHTML = `<p class="small muted">Erkannt: ${res.mapped.join(", ")}</p>
+    <div class="scroll"><table><tr><th>CFD</th><th>Ri.</th><th>Lots</th><th>Eröffnet</th><th>Kurs</th><th>Geschl.</th><th>Kurs</th><th>€</th><th>Setup</th></tr>
+    ${res.trades.map((t) => `<tr><td>${esc(t.cfd)}</td><td>${t.direction}</td><td>${nf(t.lots, 3)}</td><td>${dt(t.open_time)}</td><td>${nf(t.open_price)}</td><td>${dt(t.close_time)}</td><td>${nf(t.close_price)}</td><td>${nf(t.profit_eur)}</td><td>${esc(t.setup)}</td></tr>`).join("")}
+    </table></div><button id="importSave" class="primary">${res.trades.length} Trades speichern</button>`;
+  $("#importSave").onclick = async () => {
+    await api("trades", { method: "POST", body: JSON.stringify({ trades: importRows }) });
+    $("#importPreview").innerHTML = `<p>${importRows.length} Trades gespeichert.</p>`; load();
+  };
+}
+function loadXlsx() {
+  return window.XLSX ? Promise.resolve() : new Promise((ok, err) => {
+    const s = document.createElement("script"); s.src = "./xlsx.mini.min.js"; s.onload = ok; s.onerror = err; document.head.appendChild(s);
+  });
+}
+$("#importFile").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    await loadXlsx();
+    const wb = XLSX.read(await f.arrayBuffer(), { type: "array", cellDates: true });
+    // Blatt mit erkennbarer Kopfzeile wählen (xStation: „Closed Positions“ / „Geschlossene Positionen“)
+    let res = null, lastErr = null;
+    for (const name of wb.SheetNames) {
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: true, defval: null });
+      try { res = rowsToTrades(rows); if (res.trades.length) break; } catch (err) { lastErr = err; }
+    }
+    if (!res) throw lastErr || new Error("Keine Trades gefunden.");
+    preview(res);
+  } catch (err) { $("#importPreview").innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+};
+$("#importParse").onclick = () => {
+  const txt = $("#importText").value.trim(); if (!txt) return;
+  const lines = txt.split(/\r?\n/).filter(Boolean);
+  const sep = ["\t", ";", ","].find((c) => lines[0].includes(c)) || ";";
+  try { preview(rowsToTrades(lines.map((l) => l.split(sep).map((x) => x.trim())))); }
+  catch (err) { $("#importPreview").innerHTML = `<p class="err">${esc(err.message)}</p>`; }
+};
+
+// ---------- Push
+const b64ToU8 = (b) => { const p = "=".repeat((4 - (b.length % 4)) % 4); const r = atob((b + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(r, (c) => c.charCodeAt(0)); };
+async function pushStatus() {
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  if (!("serviceWorker" in navigator) || !("PushManager" in window))
+    return standalone ? "Push wird von diesem Gerät nicht unterstützt (iOS 16.4+ nötig)." : "Erst zum Home-Bildschirm hinzufügen und von dort öffnen.";
+  const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+  return `${sub ? "Aktiv auf diesem Gerät." : "Auf diesem Gerät nicht aktiv."} Erlaubnis: ${Notification.permission}. Geräte gesamt: ${DATA?.push_subs ?? "?"}`;
+}
+async function renderSettings() {
+  $("#pushState").textContent = await pushStatus().catch((e) => e.message);
+  const s = Object.values(DATA?.groups || {})[0]?.settings;
+  $("#about").textContent = s ? `Risiko ${s.risk_pct} % von ${nf(s.account, 0)} € · Mindest-CRV ${s.min_crv}` : "";
+}
+$("#pushOn").onclick = async () => {
+  try {
+    if (!DATA?.vapid_public) throw new Error("Server hat keinen Push-Schlüssel.");
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") throw new Error("Benachrichtigungen nicht erlaubt (Einstellungen → Mitteilungen → PbD).");
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) ||
+      await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(DATA.vapid_public) });
+    await api("subscribe", { method: "POST", body: JSON.stringify(sub) });
+    await load(); alert("Push aktiv.");
+  } catch (e) { alert(e.message); }
+};
+$("#pushTest").onclick = async () => { try { const r = await api("test-push", { method: "POST" }); alert(`Gesendet: ${r.sent}, Fehler: ${r.failed}${r.note ? " – " + r.note : ""}`); } catch (e) { alert(e.message); } };
+$("#pushOff").onclick = async () => {
+  const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
+  if (sub) { await api("unsubscribe", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }) }); await sub.unsubscribe(); }
+  load();
+};
+
+// ---------- Navigation / Start
+function showTab(name) {
+  if (!KEY) return showLogin();
+  $$(".tab").forEach((t) => (t.hidden = t.id !== `tab-${name}`));
+  $$("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+}
+$$("nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+$("#fOpen").onchange = renderSignals; $("#fKind").onchange = renderSignals;
+$("#refresh").onclick = load;
+$("#keySave").onclick = () => { KEY = $("#keyInput").value.trim(); localStorage.setItem(LS.key, KEY); load(); };
+$("#logout").onclick = () => { localStorage.removeItem(LS.key); localStorage.removeItem(LS.state); KEY = ""; DATA = null; showLogin(); };
+window.addEventListener("hashchange", () => { showTab("signals"); renderSignals(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && KEY) load(); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
+if (KEY) { showTab("signals"); render(); }
+load();

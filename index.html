@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PbD">
+<meta name="robots" content="noindex, nofollow">
+<title>PbD-Signale</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header>
+  <h1>PbD</h1>
+  <span id="scanInfo" class="muted"></span>
+  <button id="refresh" class="icon" aria-label="Aktualisieren">↻</button>
+</header>
+
+<main>
+  <section id="login" hidden>
+    <h2>Zugang</h2>
+    <p class="muted">Zugangscode eingeben (steht im Projekt-Chat).</p>
+    <input id="keyInput" type="password" autocomplete="current-password" placeholder="Zugangscode">
+    <button id="keySave" class="primary">Anmelden</button>
+    <p id="loginErr" class="err"></p>
+  </section>
+
+  <section id="tab-signals" class="tab">
+    <div class="filters">
+      <label><input type="checkbox" id="fOpen" checked> nur aktive</label>
+      <select id="fKind"><option value="">alle</option><option value="future">Indizes/Gold</option><option value="stock">Aktien</option></select>
+    </div>
+    <div id="signals"></div>
+    <details class="box"><summary>Instrumente / Scan-Status</summary><div id="instruments"></div></details>
+  </section>
+
+  <section id="tab-trades" class="tab" hidden>
+    <div id="stats"></div>
+    <div class="row"><button id="newTrade" class="primary">+ Trade</button></div>
+    <h3>Offen</h3><div id="openTrades"></div>
+    <h3>Geschlossen</h3><div id="closedTrades"></div>
+  </section>
+
+  <section id="tab-import" class="tab" hidden>
+    <h2>Import geschlossener Trades</h2>
+    <ol class="muted small">
+      <li>xStation (Browser) → Konto-Historie → Geschlossene Positionen → Export (XLSX oder CSV).</li>
+      <li>Datei hier auswählen (iPhone: „Dateien“). Vorschau prüfen, dann speichern.</li>
+    </ol>
+    <input type="file" id="importFile" accept=".xlsx,.xls,.csv,text/csv">
+    <p class="muted small">Oder Tabelle einfügen (Kopfzeile + Zeilen, Tab/Semikolon/Komma getrennt):</p>
+    <textarea id="importText" rows="5" placeholder="Position;Symbol;Typ;Volumen;Eröffnungszeit;Eröffnungskurs;Schlusszeit;Schlusskurs;Gewinn"></textarea>
+    <button id="importParse">Vorschau</button>
+    <div id="importPreview"></div>
+  </section>
+
+  <section id="tab-settings" class="tab" hidden>
+    <h2>Benachrichtigungen</h2>
+    <p id="pushState" class="muted"></p>
+    <button id="pushOn" class="primary">Push aktivieren</button>
+    <button id="pushTest">Test senden</button>
+    <button id="pushOff">Push deaktivieren</button>
+    <p class="muted small">iPhone: Push geht nur, wenn die App über Teilen → „Zum Home-Bildschirm“ installiert und von dort geöffnet ist (iOS 16.4+).</p>
+    <h2>Zugang</h2>
+    <button id="logout">Abmelden</button>
+    <h2>Info</h2>
+    <p class="muted small" id="about"></p>
+  </section>
+</main>
+
+<nav>
+  <button data-tab="signals" class="active">Signale</button>
+  <button data-tab="trades">Trades</button>
+  <button data-tab="import">Import</button>
+  <button data-tab="settings">Mehr</button>
+</nav>
+
+<dialog id="tradeDlg">
+  <form method="dialog" id="tradeForm">
+    <h3 id="tradeTitle">Trade</h3>
+    <div class="grid2">
+      <label>CFD<input name="cfd" required></label>
+      <label>Richtung<select name="direction"><option value="long">long</option><option value="short">short</option></select></label>
+      <label>Lots<input name="lots" inputmode="decimal"></label>
+      <label>Eröffnet<input name="open_time" type="datetime-local"></label>
+      <label>Einstieg<input name="open_price" inputmode="decimal"></label>
+      <label>SL (Plan)<input name="sl" inputmode="decimal"></label>
+      <label>TP<input name="tp" inputmode="decimal"></label>
+      <label>Geschlossen<input name="close_time" type="datetime-local"></label>
+      <label>Ausstieg<input name="close_price" inputmode="decimal"></label>
+      <label>Ergebnis € (netto)<input name="profit_eur" inputmode="decimal"></label>
+      <label>Swap €<input name="swap_eur" inputmode="decimal"></label>
+      <label>Regeln eingehalten<select name="rule_ok"><option value="">–</option><option value="1">ja</option><option value="0">nein</option></select></label>
+    </div>
+    <label>Setup<select name="signal_id"></select></label>
+    <label>Notiz<textarea name="notes" rows="2"></textarea></label>
+    <div class="row">
+      <button value="cancel" formnovalidate>Abbrechen</button>
+      <button id="tradeDelete" value="delete" class="danger" formnovalidate>Löschen</button>
+      <button value="save" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="./app.js"></script>
+</body>
+</html>
