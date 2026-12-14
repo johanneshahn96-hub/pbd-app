@@ -104,6 +104,7 @@ function renderSignals() {
         <div><span>Lots</span>${s.lots != null ? nf(s.lots, 3) + (s.lots_ok === false ? " ⚠︎" : "") : "–"}</div>
         <div><span>Risiko €</span>${nf(s.risk_eur, 0)}</div><div><span>Kurs jetzt</span>${nf(s.last)}</div>
         <div><span>Swap/Nacht</span>${nf(s.swap_night_eur)}</div>
+        <div><span>Volumen</span>${s.rvol != null ? "x" + nf(s.rvol, 1) : "–"}</div>
       </div>
       <div class="row"><button class="take">Trade eröffnet</button></div>
     </div>`).join("") : `<p class="muted">Keine ${onlyOpen ? "aktiven " : ""}Signale.</p>`;
