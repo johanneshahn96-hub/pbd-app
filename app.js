@@ -127,12 +127,29 @@ function badge(s) {
   const cls = st === "TP" ? "win" : st === "SL" ? "loss" : s.closed ? "" : "run";
   return `<span class="badge ${cls}">${esc(st)}${s.r_now != null ? ` · ${nf(s.r_now, 1)} R` : ""}</span>`;
 }
+// Einstieg zum aktuellen Kurs: CRV und Lots bei gleichem Risiko (Lots skalieren mit dem SL-Abstand)
+function nowCalc(s, minCrv) {
+  if (s.closed || s.last == null || s.entry == null || s.sl == null || s.tp3 == null) return null;
+  const d = dirSign(s.direction), risk = (s.last - s.sl) * d, reward = (s.tp3 - s.last) * d;
+  if (risk <= 0 || reward <= 0) return { crv: null, lots: null, weak: true };
+  const crv = reward / risk, lots = s.lots != null ? s.lots * Math.abs(s.entry - s.sl) / risk : null;
+  return { crv, lots, weak: crv < minCrv, minCrv };
+}
+function nowBlock(s) {
+  const n = s._now;
+  if (!n) return "";
+  return `<div class="${n.weak ? "neg" : ""}"><span>CRV jetzt</span>${n.crv != null ? nf(n.crv, 1) : "–"}${n.weak ? " ⚠︎" : ""}</div>
+        <div><span>Lots jetzt</span>${n.lots != null ? nf(n.lots, 3) : "–"}</div>
+        ${n.weak ? `<div class="warn small" style="grid-column:1/-1">${n.crv == null ? "Kurs schon jenseits von SL/TP" : `CRV unter ${nf(n.minCrv, 1)}`} – Einstieg jetzt nicht sinnvoll</div>` : ""}`;
+}
 function renderSignals() {
   const onlyOpen = $("#fOpen").checked, kind = $("#fKind").value;
   const hl = decodeURIComponent((location.hash.match(/sig=([^&]+)/) || [])[1] || "");
   const list = allSignals().filter((s) => (!onlyOpen || !s.closed || s.id === hl) && (!kind || s.kind === kind));
+  const minCrv = Object.values(DATA?.groups || {})[0]?.settings?.min_crv ?? 1.5;
+  for (const s of list) s._now = nowCalc(s, minCrv);
   $("#signals").innerHTML = list.length ? list.map((s) => `
-    <div class="card ${s.direction} ${s.closed ? "closed" : ""} ${s.id === hl ? "hl" : ""}" data-id="${esc(s.id)}">
+    <div class="card ${s.direction} ${s.closed ? "closed" : ""} ${s._now?.weak ? "weak" : ""} ${s.id === hl ? "hl" : ""}" data-id="${esc(s.id)}">
       <div class="top"><div class="t">${s.direction === "long" ? "▲ Long" : "▼ Short"} ${esc(s.name || s.cfd)}</div>${badge(s)}</div>
       <div class="sub">${esc(s.cfd)} · ${esc(s.setup)} · ${dt(s.time)} · ${esc(s.plan)} · Box ${esc(s.shape)} an ${esc((s.zone || "–").toUpperCase())}${s.entry_limit != null ? ` · Limit ${nf(s.entry_limit)}` : ""}</div>
       <div class="kv">
@@ -142,14 +159,16 @@ function renderSignals() {
         <div><span>Risiko €</span>${nf(s.risk_eur, 0)}</div><div><span>Kurs jetzt</span>${nf(s.last)}</div>
         <div><span>Swap/Nacht</span>${nf(s.swap_night_eur)}</div>
         <div><span>Volumen</span>${s.rvol != null ? "x" + nf(s.rvol, 1) : "–"}</div>
+        ${nowBlock(s)}
       </div>
       <div class="row">${s.chart ? `<button class="chartBtn">Chart</button>` : ""}<button class="take">Trade eröffnet</button></div>
       <div class="chart" hidden></div>
     </div>`).join("") : `<p class="muted">Keine ${onlyOpen ? "aktiven " : ""}Signale.</p>`;
   $$("#signals .take").forEach((b) => b.onclick = () => {
     const s = allSignals().find((x) => x.id === b.closest(".card").dataset.id);
-    openTrade({ id: `m-${Date.now()}`, cfd: s.cfd, direction: s.direction, lots: s.lots, open_time: new Date().toISOString(),
-      open_price: s.entry, sl: s.sl, tp: s.tp3, signal_id: s.id, setup: s.setup, source: "manuell" }, true);
+    const n = nowCalc(s, 0);
+    openTrade({ id: `m-${Date.now()}`, cfd: s.cfd, direction: s.direction, lots: n?.lots != null ? +n.lots.toFixed(3) : s.lots, open_time: new Date().toISOString(),
+      open_price: n?.lots != null ? s.last : s.entry, sl: s.sl, tp: s.tp3, signal_id: s.id, setup: s.setup, source: "manuell" }, true);
   });
   $$("#signals .chartBtn").forEach((b) => b.onclick = () => {
     const card = b.closest(".card"), box = $(".chart", card);

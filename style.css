@@ -44,3 +44,4 @@ dialog::backdrop { background:rgba(0,0,0,.6); }
 .pos { color:var(--long); } .neg { color:var(--short); }
 #loginForm input, #pwForm input { margin-bottom:.5rem; }
 .chart { margin-top:.5rem; } .chartsvg { width:100%; height:auto; display:block; background:#0b1222; border-radius:8px; }
+.card.weak { opacity:.6; } .warn { color:#f59e0b; }
