@@ -23,11 +23,16 @@
 
 <main>
   <section id="login" hidden>
-    <h2>Zugang</h2>
-    <p class="muted">Zugangscode eingeben (steht im Projekt-Chat).</p>
-    <input id="keyInput" type="password" autocomplete="current-password" placeholder="Zugangscode">
-    <button id="keySave" class="primary">Anmelden</button>
-    <p id="loginErr" class="err"></p>
+    <form id="loginForm">
+      <h2 id="loginTitle">Anmelden</h2>
+      <p id="loginHint" class="muted small" hidden>Einmalig: Benutzername und Passwort festlegen. Einrichtungscode steht im Projekt-Chat.</p>
+      <input id="userInput" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Benutzername">
+      <input id="pwInput" name="password" type="password" autocomplete="current-password" placeholder="Passwort">
+      <input id="pw2Input" type="password" autocomplete="new-password" placeholder="Passwort wiederholen" hidden>
+      <input id="codeInput" autocomplete="off" autocapitalize="none" placeholder="Einrichtungscode" hidden>
+      <button id="loginBtn" type="submit" class="primary">Anmelden</button>
+      <p id="loginErr" class="err"></p>
+    </form>
   </section>
 
   <section id="tab-signals" class="tab">
@@ -67,6 +72,16 @@
     <button id="pushOff">Push deaktivieren</button>
     <p class="muted small">iPhone: Push geht nur, wenn die App über Teilen → „Zum Home-Bildschirm“ installiert und von dort geöffnet ist (iOS 16.4+).</p>
     <h2>Zugang</h2>
+    <p id="who" class="muted small"></p>
+    <details class="box"><summary>Passwort ändern</summary>
+      <form id="pwForm">
+        <input id="pwOld" type="password" autocomplete="current-password" placeholder="Altes Passwort">
+        <input id="pwNew" type="password" autocomplete="new-password" placeholder="Neues Passwort (mind. 8 Zeichen)">
+        <input id="pwNew2" type="password" autocomplete="new-password" placeholder="Neues Passwort wiederholen">
+        <button type="submit" class="primary">Speichern</button>
+        <p id="pwErr" class="err"></p>
+      </form>
+    </details>
     <button id="logout">Abmelden</button>
     <h2>Info</h2>
     <p class="muted small" id="about"></p>

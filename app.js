@@ -1,8 +1,8 @@
 "use strict";
-// PbD-Web-App: Signale, Journal, Import, Push. Daten über /api (Zugangscode im Header).
+// PbD-Web-App: Signale, Journal, Import, Push. Anmeldung mit Benutzer/Passwort, Sitzungstoken im Header x-pbd-key.
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const LS = { key: "pbd_key", state: "pbd_state" };
+const LS = { key: "pbd_key", state: "pbd_state", user: "pbd_user" };
 const API = "https://yeksfznkywqxqvhirenw.supabase.co/functions/v1/pbd-api"; // Supabase Edge Function
 let KEY = localStorage.getItem(LS.key) || "";
 let DATA = JSON.parse(localStorage.getItem(LS.state) || "null");
@@ -43,16 +43,53 @@ const fromLocalInput = (v) => (v ? new Date(v).toISOString() : null);
 
 async function api(path, opts = {}) {
   const r = await fetch(`${API}/${path}`, { ...opts, headers: { "content-type": "application/json", "x-pbd-key": KEY, ...(opts.headers || {}) } });
-  if (r.status === 401) { showLogin("Zugangscode ungültig."); throw new Error("401"); }
+  if (r.status === 401) { setKey(""); showLogin("Bitte anmelden."); throw new Error("401"); }
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   return r.json();
 }
 
 // ---------- Laden / Anmelden
-function showLogin(msg = "") {
-  $("#login").hidden = false; $$(".tab").forEach((t) => (t.hidden = true)); $("#loginErr").textContent = msg;
+let SETUP = false;
+function setKey(k) { KEY = k; if (k) localStorage.setItem(LS.key, k); else localStorage.removeItem(LS.key); }
+function setSetupMode(on) {
+  SETUP = on;
+  $("#loginTitle").textContent = on ? "Konto einrichten" : "Anmelden";
+  $("#loginHint").hidden = !on; $("#pw2Input").hidden = !on; $("#codeInput").hidden = !on;
+  $("#pwInput").autocomplete = on ? "new-password" : "current-password";
+  $("#loginBtn").textContent = on ? "Konto anlegen" : "Anmelden";
 }
+async function showLogin(msg = "") {
+  $("#login").hidden = false; $$(".tab").forEach((t) => (t.hidden = true)); $("#loginErr").textContent = msg;
+  try {
+    const r = await fetch(`${API}/account`);
+    if (r.ok) setSetupMode(!(await r.json()).has_user);
+  } catch { /* offline */ }
+}
+async function postJson(path, body, key = "") {
+  const r = await fetch(`${API}/${path}`, { method: "POST", headers: { "content-type": "application/json", ...(key ? { "x-pbd-key": key } : {}) }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Fehler ${r.status}`);
+  return j;
+}
+$("#loginForm").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const username = $("#userInput").value.trim(), password = $("#pwInput").value;
+  $("#loginErr").textContent = "";
+  try {
+    if (!username || !password) throw new Error("Benutzername und Passwort eingeben.");
+    let r;
+    if (SETUP) {
+      if (password !== $("#pw2Input").value) throw new Error("Passwörter stimmen nicht überein.");
+      r = await postJson("setup", { username, password, code: $("#codeInput").value.trim() });
+    } else r = await postJson("login", { username, password });
+    setKey(r.token); localStorage.setItem(LS.user, r.username);
+    $("#pwInput").value = $("#pw2Input").value = $("#codeInput").value = "";
+    await load();
+  } catch (e) { $("#loginErr").textContent = e.message; }
+};
 async function load() {
+  // Umstieg vom alten Zugangscode: Code als Einrichtungscode vorbelegen, dann Benutzer/Passwort festlegen
+  if (KEY && !localStorage.getItem(LS.user)) { $("#codeInput").value = KEY; setKey(""); }
   if (!KEY) return showLogin();
   $("#scanInfo").textContent = "lädt …";
   try {
@@ -331,6 +368,7 @@ async function pushStatus() {
   return `${sub ? "Aktiv auf diesem Gerät." : "Auf diesem Gerät nicht aktiv."} Erlaubnis: ${Notification.permission}. Geräte gesamt: ${DATA?.push_subs ?? "?"}`;
 }
 async function renderSettings() {
+  $("#who").textContent = `Angemeldet als ${localStorage.getItem(LS.user) || "–"}`;
   $("#pushState").textContent = await pushStatus().catch((e) => e.message);
   const s = Object.values(DATA?.groups || {})[0]?.settings;
   $("#about").textContent = s ? `Risiko ${s.risk_pct} % von ${nf(s.account, 0)} € · Mindest-CRV ${s.min_crv}` : "";
@@ -363,8 +401,19 @@ function showTab(name) {
 $$("nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 $("#fOpen").onchange = renderSignals; $("#fKind").onchange = renderSignals;
 $("#refresh").onclick = load;
-$("#keySave").onclick = () => { KEY = $("#keyInput").value.trim(); localStorage.setItem(LS.key, KEY); load(); };
-$("#logout").onclick = () => { localStorage.removeItem(LS.key); localStorage.removeItem(LS.state); KEY = ""; DATA = null; showLogin(); };
+$("#logout").onclick = async () => {
+  try { await postJson("logout", {}, KEY); } catch { /* egal */ }
+  setKey(""); localStorage.removeItem(LS.state); DATA = null; showLogin();
+};
+$("#pwForm").onsubmit = async (ev) => {
+  ev.preventDefault(); $("#pwErr").textContent = "";
+  try {
+    if ($("#pwNew").value !== $("#pwNew2").value) throw new Error("Neue Passwörter stimmen nicht überein.");
+    const r = await postJson("password", { old: $("#pwOld").value, new: $("#pwNew").value }, KEY);
+    setKey(r.token); $("#pwOld").value = $("#pwNew").value = $("#pwNew2").value = "";
+    $("#pwErr").textContent = "Passwort geändert. Andere Geräte sind abgemeldet.";
+  } catch (e) { $("#pwErr").textContent = e.message; }
+};
 window.addEventListener("hashchange", () => { showTab("signals"); renderSignals(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && KEY) load(); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
