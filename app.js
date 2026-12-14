@@ -186,7 +186,8 @@ function chartSvg(s) {
   const c = s?.chart;
   if (!c || !c.t?.length) return `<p class="muted small">Keine Chartdaten.</p>`;
   const W = 360, H = 230, L = 4, R = 64, T = 8, B = 18, n = c.t.length;
-  const lv = [s.entry, s.sl, s.tp3, s.box_top, s.box_bottom].filter((v) => v != null);
+  const zones = [["VAH", s.zone_vah], ["POC", s.zone_poc], ["VAL", s.zone_val]].filter(([, v]) => v != null);
+  const lv = [s.entry, s.sl, s.tp3, s.box_top, s.box_bottom, s.box_wick_top, s.box_wick_bottom].filter((v) => v != null);
   let lo = Math.min(...c.l, ...lv), hi = Math.max(...c.h, ...lv);
   const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
   const cw = (W - L - R) / n;
@@ -194,6 +195,14 @@ function chartSvg(s) {
   const ix = (iso) => { if (!iso) return null; const t = Date.parse(iso) / 1000; if (t < c.t[0]) return null; let i = 0; while (i < n - 1 && c.t[i + 1] <= t) i++; return i; };
   const out = [`<svg viewBox="0 0 ${W} ${H}" class="chartsvg" xmlns="http://www.w3.org/2000/svg">`];
   const b0 = ix(s.box_start_time), b1 = ix(s.box_end_time);
+  // Zonen der Vorperiode (Volumenprofil): grau gestrichelt, Beschriftung links
+  for (const [lab, v] of zones) {
+    if (v < lo || v > hi) continue;
+    out.push(`<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#facc15" stroke-opacity=".55" stroke-dasharray="4 3"/>`,
+      `<text x="${L + 2}" y="${y(v) - 2}" fill="#facc15" fill-opacity=".8" font-size="9">${lab}</text>`);
+  }
+  if (s.box_wick_top != null && s.box_wick_bottom != null && b0 != null)
+    out.push(`<rect x="${L + b0 * cw}" y="${y(s.box_wick_top)}" width="${Math.max(cw, ((b1 ?? b0) - b0 + 1) * cw)}" height="${Math.max(1, y(s.box_wick_bottom) - y(s.box_wick_top))}" fill="#a78bfa" fill-opacity=".07" stroke="#a78bfa" stroke-opacity=".3" stroke-dasharray="2 2"/>`);
   if (s.box_top != null && s.box_bottom != null && b0 != null)
     out.push(`<rect x="${L + b0 * cw}" y="${y(s.box_top)}" width="${Math.max(cw, ((b1 ?? b0) - b0 + 1) * cw)}" height="${Math.max(1, y(s.box_bottom) - y(s.box_top))}" fill="#a78bfa" fill-opacity=".18" stroke="#a78bfa" stroke-opacity=".6"/>`);
   const si = ix(s.time);
@@ -216,7 +225,7 @@ function chartSvg(s) {
   out.push(`<text x="${L}" y="${H - 4}" fill="#94a3b8" font-size="10">${fmt(c.t[0])}</text>`,
     `<text x="${W - R}" y="${H - 4}" fill="#94a3b8" font-size="10" text-anchor="end">${fmt(c.t[n - 1])}</text>`, `</svg>`);
   const per = (s.plan || "").split("/")[0];
-  return out.join("") + `<p class="muted small">${esc(per)}-Kerzen${c.step > 1 ? ` (je ${c.step} zusammengefasst)` : ""} · lila = Box · gestrichelt = Signal${ei != null ? " · Kreis = Ausstieg" : ""}</p>`;
+  return out.join("") + `<p class="muted small">${esc(per)}-Kerzen${c.step > 1 ? ` (je ${c.step} zusammengefasst)` : ""} · lila = Box (Körper), hell = mit Dochten · gelb = Zonen Vorperiode · grau gestrichelt = Signal${ei != null ? " · Kreis = Ausstieg" : ""}</p>`;
 }
 function renderInstruments() {
   const rows = [];
