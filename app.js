@@ -201,6 +201,12 @@ function chartSvg(s) {
     out.push(`<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#facc15" stroke-opacity=".55" stroke-dasharray="4 3"/>`,
       `<text x="${L + 2}" y="${y(v) - 2}" fill="#facc15" fill-opacity=".8" font-size="9">${lab}</text>`);
   }
+  // Umkehrpunkt-Zonen (Box-Modus "levels"): Widerstand rot, Unterstützung grün, über die ganze Struktur
+  for (const [a1, a2, col] of [[s.res_low, s.res_top, "#f87171"], [s.sup_low, s.sup_high, "#4ade80"]]) {
+    if (a1 == null || a2 == null || b0 == null) continue;
+    const yt = y(Math.max(a1, a2)), yb = y(Math.min(a1, a2));
+    out.push(`<rect x="${L + b0 * cw}" y="${yt - 1}" width="${W - R - (L + b0 * cw)}" height="${Math.max(2, yb - yt + 2)}" fill="${col}" fill-opacity=".22"/>`);
+  }
   if (s.box_wick_top != null && s.box_wick_bottom != null && b0 != null)
     out.push(`<rect x="${L + b0 * cw}" y="${y(s.box_wick_top)}" width="${Math.max(cw, ((b1 ?? b0) - b0 + 1) * cw)}" height="${Math.max(1, y(s.box_wick_bottom) - y(s.box_wick_top))}" fill="#a78bfa" fill-opacity=".07" stroke="#a78bfa" stroke-opacity=".3" stroke-dasharray="2 2"/>`);
   if (s.box_top != null && s.box_bottom != null && b0 != null)
