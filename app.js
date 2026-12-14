@@ -143,14 +143,61 @@ function renderSignals() {
         <div><span>Swap/Nacht</span>${nf(s.swap_night_eur)}</div>
         <div><span>Volumen</span>${s.rvol != null ? "x" + nf(s.rvol, 1) : "–"}</div>
       </div>
-      <div class="row"><button class="take">Trade eröffnet</button></div>
+      <div class="row">${s.chart ? `<button class="chartBtn">Chart</button>` : ""}<button class="take">Trade eröffnet</button></div>
+      <div class="chart" hidden></div>
     </div>`).join("") : `<p class="muted">Keine ${onlyOpen ? "aktiven " : ""}Signale.</p>`;
   $$("#signals .take").forEach((b) => b.onclick = () => {
     const s = allSignals().find((x) => x.id === b.closest(".card").dataset.id);
     openTrade({ id: `m-${Date.now()}`, cfd: s.cfd, direction: s.direction, lots: s.lots, open_time: new Date().toISOString(),
       open_price: s.entry, sl: s.sl, tp: s.tp3, signal_id: s.id, setup: s.setup, source: "manuell" }, true);
   });
-  if (hl) document.querySelector(".card.hl")?.scrollIntoView({ block: "center" });
+  $$("#signals .chartBtn").forEach((b) => b.onclick = () => {
+    const card = b.closest(".card"), box = $(".chart", card);
+    if (box.hidden && !box.innerHTML) box.innerHTML = chartSvg(allSignals().find((x) => x.id === card.dataset.id));
+    box.hidden = !box.hidden; b.textContent = box.hidden ? "Chart" : "Chart ausblenden";
+  });
+  if (hl) {
+    const c = document.querySelector(".card.hl");
+    c?.querySelector(".chartBtn")?.click();
+    c?.scrollIntoView({ block: "center" });
+  }
+}
+// Kerzenchart als SVG: Box (Rechteck), Entry/SL/TP-Linien, Signal- und Ausstiegsmarke
+function chartSvg(s) {
+  const c = s?.chart;
+  if (!c || !c.t?.length) return `<p class="muted small">Keine Chartdaten.</p>`;
+  const W = 360, H = 230, L = 4, R = 64, T = 8, B = 18, n = c.t.length;
+  const lv = [s.entry, s.sl, s.tp3, s.box_top, s.box_bottom].filter((v) => v != null);
+  let lo = Math.min(...c.l, ...lv), hi = Math.max(...c.h, ...lv);
+  const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
+  const cw = (W - L - R) / n;
+  const x = (i) => L + (i + 0.5) * cw, y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  const ix = (iso) => { if (!iso) return null; const t = Date.parse(iso) / 1000; if (t < c.t[0]) return null; let i = 0; while (i < n - 1 && c.t[i + 1] <= t) i++; return i; };
+  const out = [`<svg viewBox="0 0 ${W} ${H}" class="chartsvg" xmlns="http://www.w3.org/2000/svg">`];
+  const b0 = ix(s.box_start_time), b1 = ix(s.box_end_time);
+  if (s.box_top != null && s.box_bottom != null && b0 != null)
+    out.push(`<rect x="${L + b0 * cw}" y="${y(s.box_top)}" width="${Math.max(cw, ((b1 ?? b0) - b0 + 1) * cw)}" height="${Math.max(1, y(s.box_bottom) - y(s.box_top))}" fill="#a78bfa" fill-opacity=".18" stroke="#a78bfa" stroke-opacity=".6"/>`);
+  const si = ix(s.time);
+  if (si != null) out.push(`<line x1="${x(si)}" x2="${x(si)}" y1="${T}" y2="${H - B}" stroke="#94a3b8" stroke-dasharray="2 3"/>`);
+  const bw = Math.max(1, cw * 0.65);
+  for (let i = 0; i < n; i++) {
+    const col = c.c[i] >= c.o[i] ? "#22c55e" : "#ef4444";
+    out.push(`<line x1="${x(i)}" x2="${x(i)}" y1="${y(c.h[i])}" y2="${y(c.l[i])}" stroke="${col}" stroke-width="1"/>`,
+      `<rect x="${x(i) - bw / 2}" y="${y(Math.max(c.o[i], c.c[i]))}" width="${bw}" height="${Math.max(0.8, Math.abs(y(c.o[i]) - y(c.c[i])))}" fill="${col}"/>`);
+  }
+  const x0 = si != null ? x(si) : L;
+  for (const [v, col, lab] of [[s.tp3, "#22c55e", "TP"], [s.entry, "#38bdf8", "Entry"], [s.sl, "#ef4444", "SL"]]) {
+    if (v == null) continue;
+    out.push(`<line x1="${x0}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${col}" stroke-width="1.3"/>`,
+      `<text x="${W - R + 3}" y="${y(v) + 3.5}" fill="${col}" font-size="10">${lab} ${nf(v)}</text>`);
+  }
+  const ei = ix(s.exit_time);
+  if (ei != null) out.push(`<circle cx="${x(ei)}" cy="${y(s.status === "Ziel" ? s.tp3 : String(s.status).startsWith("SL") ? s.sl : c.c[ei])}" r="3.5" fill="none" stroke="#f8fafc" stroke-width="1.5"/>`);
+  const fmt = (t) => new Date(t * 1000).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" });
+  out.push(`<text x="${L}" y="${H - 4}" fill="#94a3b8" font-size="10">${fmt(c.t[0])}</text>`,
+    `<text x="${W - R}" y="${H - 4}" fill="#94a3b8" font-size="10" text-anchor="end">${fmt(c.t[n - 1])}</text>`, `</svg>`);
+  const per = (s.plan || "").split("/")[0];
+  return out.join("") + `<p class="muted small">${esc(per)}-Kerzen${c.step > 1 ? ` (je ${c.step} zusammengefasst)` : ""} · lila = Box · gestrichelt = Signal${ei != null ? " · Kreis = Ausstieg" : ""}</p>`;
 }
 function renderInstruments() {
   const rows = [];
