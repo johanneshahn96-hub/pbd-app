@@ -80,9 +80,15 @@ function render() {
   $("#scanInfo").textContent = gens.length ? `Scan: ${gens.join(" · ")}` : "noch kein Scan";
   renderSignals(); renderInstruments(); renderTrades(); renderSettings();
 }
+// Einfache Darstellung: nur Entry, SL, TP (= Endziel). Teilziele werden nicht angezeigt.
+function simpleStatus(s) {
+  const map = { "Ziel": "TP", "SL nach TP1": "SL", "TP1": "offen", "TP2": "offen" };
+  return map[s.status] || s.status;
+}
 function badge(s) {
-  const cls = ["Ziel"].includes(s.status) ? "win" : ["SL", "SL nach TP1"].includes(s.status) ? "loss" : s.closed ? "" : "run";
-  return `<span class="badge ${cls}">${esc(s.status)}${s.r_now != null ? ` · ${nf(s.r_now, 1)} R` : ""}</span>`;
+  const st = simpleStatus(s);
+  const cls = st === "TP" ? "win" : st === "SL" ? "loss" : s.closed ? "" : "run";
+  return `<span class="badge ${cls}">${esc(st)}${s.r_now != null ? ` · ${nf(s.r_now, 1)} R` : ""}</span>`;
 }
 function renderSignals() {
   const onlyOpen = $("#fOpen").checked, kind = $("#fKind").value;
@@ -94,11 +100,10 @@ function renderSignals() {
       <div class="sub">${dt(s.time)} · ${esc(s.plan)} · Box ${esc(s.shape)} an ${esc((s.zone || "–").toUpperCase())}${s.entry_limit != null ? ` · Limit ${nf(s.entry_limit)}` : ""}</div>
       <div class="kv">
         <div><span>Entry</span>${nf(s.entry)}</div><div><span>SL</span>${nf(s.sl)}</div>
-        <div><span>TP1</span>${nf(s.tp1)}</div><div><span>Ziel</span>${nf(s.tp3)}</div>
-        <div><span>CRV</span>${nf(s.crv, 1)}</div><div><span>Lots</span>${s.lots != null ? nf(s.lots, 3) + (s.lots_ok === false ? " ⚠︎" : "") : "–"}</div>
-        <div><span>Risiko €</span>${nf(s.risk_eur, 0)}</div><div><span>Margin €</span>${nf(s.margin_eur, 0)}</div>
-        <div><span>TP2</span>${nf(s.tp2)}</div><div><span>Swap/Nacht</span>${nf(s.swap_night_eur)}</div>
-        <div><span>Kurs</span>${nf(s.last)}</div><div><span>Risiko Pkt</span>${nf(s.risk_pts)}</div>
+        <div><span>TP</span>${nf(s.tp3)}</div><div><span>CRV</span>${nf(s.crv, 1)}</div>
+        <div><span>Lots</span>${s.lots != null ? nf(s.lots, 3) + (s.lots_ok === false ? " ⚠︎" : "") : "–"}</div>
+        <div><span>Risiko €</span>${nf(s.risk_eur, 0)}</div><div><span>Kurs jetzt</span>${nf(s.last)}</div>
+        <div><span>Swap/Nacht</span>${nf(s.swap_night_eur)}</div>
       </div>
       <div class="row"><button class="take">Trade eröffnet</button></div>
     </div>`).join("") : `<p class="muted">Keine ${onlyOpen ? "aktiven " : ""}Signale.</p>`;
@@ -134,7 +139,7 @@ function tradeCard(t) {
     <div class="kv">
       <div><span>SL</span>${nf(t.sl)}</div><div><span>TP</span>${nf(t.tp)}</div>
       <div><span>Ergebnis €</span><b class="${p > 0 ? "pos" : p < 0 ? "neg" : ""}">${nf(p)}</b></div><div><span>R</span>${nf(r, 2)}</div>
-      ${isOpen(t) && sig ? `<div><span>Kurs</span>${nf(sig.last)}</div><div><span>Signal</span>${esc(sig.status)}</div>` : ""}
+      ${isOpen(t) && sig ? `<div><span>Kurs</span>${nf(sig.last)}</div><div><span>Signal</span>${esc(simpleStatus(sig))}</div>` : ""}
       <div><span>Regeln</span>${t.rule_ok === "1" || t.rule_ok === true ? "✓" : t.rule_ok === "0" || t.rule_ok === false ? "✗" : "–"}</div>
     </div></div>`;
 }
