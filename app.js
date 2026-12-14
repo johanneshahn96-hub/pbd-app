@@ -96,8 +96,8 @@ function renderSignals() {
   const list = allSignals().filter((s) => (!onlyOpen || !s.closed || s.id === hl) && (!kind || s.kind === kind));
   $("#signals").innerHTML = list.length ? list.map((s) => `
     <div class="card ${s.direction} ${s.closed ? "closed" : ""} ${s.id === hl ? "hl" : ""}" data-id="${esc(s.id)}">
-      <div class="top"><div class="t">${s.direction === "long" ? "▲ Long" : "▼ Short"} ${esc(s.cfd)} · ${esc(s.setup)}</div>${badge(s)}</div>
-      <div class="sub">${dt(s.time)} · ${esc(s.plan)} · Box ${esc(s.shape)} an ${esc((s.zone || "–").toUpperCase())}${s.entry_limit != null ? ` · Limit ${nf(s.entry_limit)}` : ""}</div>
+      <div class="top"><div class="t">${s.direction === "long" ? "▲ Long" : "▼ Short"} ${esc(s.name || s.cfd)}</div>${badge(s)}</div>
+      <div class="sub">${esc(s.cfd)} · ${esc(s.setup)} · ${dt(s.time)} · ${esc(s.plan)} · Box ${esc(s.shape)} an ${esc((s.zone || "–").toUpperCase())}${s.entry_limit != null ? ` · Limit ${nf(s.entry_limit)}` : ""}</div>
       <div class="kv">
         <div><span>Entry</span>${nf(s.entry)}</div><div><span>SL</span>${nf(s.sl)}</div>
         <div><span>TP</span>${nf(s.tp3)}</div><div><span>CRV</span>${nf(s.crv, 1)}</div>
@@ -117,7 +117,7 @@ function renderSignals() {
 function renderInstruments() {
   const rows = [];
   for (const [k, g] of Object.entries(DATA.groups || {})) {
-    for (const i of g?.instruments || []) rows.push(`<tr><td>${esc(i.cfd)}</td><td>${nf(i.last)}</td><td>${dt(i.last_bar)}</td><td>${i.bars}</td></tr>`);
+    for (const i of g?.instruments || []) rows.push(`<tr><td>${esc(i.name || i.cfd)} <span class="muted">${esc(i.cfd)}</span></td><td>${nf(i.last)}</td><td>${dt(i.last_bar)}</td><td>${i.bars}</td></tr>`);
     for (const e of g?.errors || []) rows.push(`<tr><td colspan="4" class="err">${esc(e)}</td></tr>`);
     if (g?.run?.url) rows.push(`<tr><td colspan="4"><a href="${esc(g.run.url)}">GitHub-Lauf ${esc(k)}</a></td></tr>`);
   }
@@ -129,11 +129,17 @@ function tradeR(t) {
   return (t.close_price - t.open_price) * dirSign(t.direction) / risk;
 }
 const isOpen = (t) => t.close_price == null && !t.close_time;
+function nameOf(cfd) {
+  for (const g of Object.values(DATA?.groups || {})) for (const i of g?.instruments || [])
+    if (String(i.cfd).toUpperCase() === String(cfd).toUpperCase() && i.name) return i.name;
+  return "";
+}
 function tradeCard(t) {
   const r = tradeR(t), p = parseNum(t.profit_eur);
   const sig = allSignals().find((s) => s.id === t.signal_id);
+  const nm = nameOf(t.cfd);
   return `<div class="card ${t.direction}" data-id="${esc(t.id)}">
-    <div class="top"><div class="t">${t.direction === "long" ? "▲" : "▼"} ${esc(t.cfd)} · ${nf(t.lots, 3)} Lot</div>
+    <div class="top"><div class="t">${t.direction === "long" ? "▲" : "▼"} ${esc(nm || t.cfd)}${nm ? ` <span class="muted small">${esc(t.cfd)}</span>` : ""} · ${nf(t.lots, 3)} Lot</div>
       <span class="badge">${esc(t.setup || "ohne Setup")}</span></div>
     <div class="sub">${dt(t.open_time)} @ ${nf(t.open_price)}${t.close_time || t.close_price != null ? ` → ${dt(t.close_time)} @ ${nf(t.close_price)}` : ""}${t.source === "xStation" ? " · xStation" : ""}</div>
     <div class="kv">
@@ -170,7 +176,7 @@ let editing = null;
 function signalOptions(t) {
   const sigs = allSignals().filter((s) => !t.cfd || s.cfd.toUpperCase() === String(t.cfd).toUpperCase());
   return `<option value="">ohne Setup</option>` + sigs.map((s) =>
-    `<option value="${esc(s.id)}" ${s.id === t.signal_id ? "selected" : ""}>${esc(s.setup)} ${s.direction} ${dt(s.time)} (E ${nf(s.entry)})</option>`).join("");
+    `<option value="${esc(s.id)}" ${s.id === t.signal_id ? "selected" : ""}>${esc(s.name || s.cfd)} ${esc(s.setup)} ${s.direction} ${dt(s.time)} (E ${nf(s.entry)})</option>`).join("");
 }
 function openTrade(t, isNew = false) {
   editing = { ...t };
