@@ -159,6 +159,7 @@ function renderSignals() {
         <div><span>Risiko €</span>${nf(s.risk_eur, 0)}</div><div><span>Kurs jetzt</span>${nf(s.last)}</div>
         <div><span>Swap/Nacht</span>${nf(s.swap_night_eur)}</div>
         <div><span>Volumen</span>${s.rvol != null ? "x" + nf(s.rvol, 1) : "–"}</div>
+        ${s.drive_bars ? `<div><span>Impuls</span>${s.drive_bars} Kerzen</div><div><span>Korrektur</span>${nf(s.retrace * 100, 0)} %</div><div><span>Tempo</span>${s.speed_ratio != null ? nf(s.speed_ratio, 1) + "×" : "–"}</div>` : ""}
         ${nowBlock(s)}
       </div>
       <div class="row">${s.chart ? `<button class="chartBtn">Chart</button>` : ""}<button class="take">Trade eröffnet</button></div>
@@ -195,6 +196,21 @@ function chartSvg(s) {
   const ix = (iso) => { if (!iso) return null; const t = Date.parse(iso) / 1000; if (t < c.t[0]) return null; let i = 0; while (i < n - 1 && c.t[i + 1] <= t) i++; return i; };
   const out = [`<svg viewBox="0 0 ${W} ${H}" class="chartsvg" xmlns="http://www.w3.org/2000/svg">`];
   const b0 = ix(s.box_start_time), b1 = ix(s.box_end_time);
+  // Volumenprofil des sichtbaren Zeitraums (Volumen je Preisbereich), ohne Volumen: Zeitprofil
+  {
+    const rows = 40, step = (hi - lo) / rows, prof = new Array(rows).fill(0);
+    const vol = c.v && c.v.some((x) => x > 0) ? c.v : c.t.map(() => 1);
+    for (let i = 0; i < n; i++) {
+      const a0 = Math.max(0, Math.floor((c.l[i] - lo) / step)), a1 = Math.min(rows - 1, Math.floor((c.h[i] - lo) / step));
+      for (let k = a0; k <= a1; k++) prof[k] += vol[i] / (a1 - a0 + 1);
+    }
+    const mx = Math.max(...prof) || 1, maxW = (W - L - R) * 0.28, poc = prof.indexOf(mx);
+    for (let k = 0; k < rows; k++) {
+      if (!prof[k]) continue;
+      const w = prof[k] / mx * maxW, yt = y(lo + (k + 1) * step);
+      out.push(`<rect x="${W - R - w}" y="${yt}" width="${w}" height="${Math.max(0.5, y(lo + k * step) - yt - 0.4)}" fill="${k === poc ? "#fbbf24" : "#64748b"}" fill-opacity="${k === poc ? 0.55 : 0.35}"/>`);
+    }
+  }
   // Zonen der Vorperiode (Volumenprofil): grau gestrichelt, Beschriftung links
   for (const [lab, v] of zones) {
     if (v < lo || v > hi) continue;
@@ -231,7 +247,7 @@ function chartSvg(s) {
   out.push(`<text x="${L}" y="${H - 4}" fill="#94a3b8" font-size="10">${fmt(c.t[0])}</text>`,
     `<text x="${W - R}" y="${H - 4}" fill="#94a3b8" font-size="10" text-anchor="end">${fmt(c.t[n - 1])}</text>`, `</svg>`);
   const per = (s.plan || "").split("/")[0];
-  return out.join("") + `<p class="muted small">${esc(per)}-Kerzen${c.step > 1 ? ` (je ${c.step} zusammengefasst)` : ""} · lila = Box (Körper), hell = mit Dochten · gelb = Zonen Vorperiode · grau gestrichelt = Signal${ei != null ? " · Kreis = Ausstieg" : ""}</p>`;
+  return out.join("") + `<p class="muted small">${esc(per)}-Kerzen${c.step > 1 ? ` (je ${c.step} zusammengefasst)` : ""} · grau rechts = Volumen je Preis (orange = meistgehandelt) · lila = Box (Körper), hell = mit Dochten · gelb = Zonen Vorperiode · grau gestrichelt = Signal${ei != null ? " · Kreis = Ausstieg" : ""}</p>`;
 }
 function renderInstruments() {
   const rows = [];
