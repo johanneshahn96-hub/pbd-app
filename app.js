@@ -152,7 +152,10 @@ function renderSignals() {
     <div class="card ${s.direction} ${s.closed ? "closed" : ""} ${s._now?.weak ? "weak" : ""} ${s.id === hl ? "hl" : ""}" data-id="${esc(s.id)}">
       <div class="top"><div class="t">${s.direction === "long" ? "▲ Long" : "▼ Short"} ${esc(s.name || s.cfd)}${s.weg_frei ? ` <span class="badge free" title="Bis zum Ziel liegt kaum Volumen im Weg (Backtest: Trefferquote 48 %)">★ Freier Weg</span>` : ""}</div>${badge(s)}</div>
       <div class="sub"><b>${esc(s.setup_name || s.setup)}</b>${s.sterne != null ? ` · <span class="stars" title="${esc((s.sterne_merkmale || []).join(", ") || "keine Merkmale erfüllt")}">${"★".repeat(s.sterne)}${"☆".repeat(3 - s.sterne)}</span>${(s.sterne_merkmale || []).length ? ` (${esc(s.sterne_merkmale.join(", "))})` : ""}` : ""}</div>
-      <div class="sub">${esc(s.cfd)} · ${dt(s.time)} · ${esc(s.plan)} · Box ${esc(s.shape)} an ${esc((s.zone || "–").toUpperCase())}${s.entry_limit != null ? ` · Limit ${nf(s.entry_limit)}` : ""}</div>
+      <div class="sub">${esc(s.cfd)} · ${dt(s.time)} · ${esc(s.plan)} · ${s.shape === "VA"
+        ? `Value Area der Vorwoche ${nf(s.zone_val)} – ${nf(s.zone_vah)} · meistes Volumen ${nf(s.zone_poc)}`
+        : `Box ${esc(s.shape)} an ${esc((s.zone || "–").toUpperCase())}${s.entry_limit != null ? ` · Limit ${nf(s.entry_limit)}` : ""}`}</div>
+      ${s.hinweis ? `<div class="sub warn small">${esc(s.hinweis)}</div>` : ""}
       <div class="kv">
         <div><span>Entry</span>${nf(s.entry)}</div><div><span>SL</span>${nf(s.sl)}</div>
         <div><span>TP</span>${nf(s.tp3)}</div><div><span>CRV</span>${nf(s.crv, 1)}</div>
@@ -188,7 +191,7 @@ function chartSvg(s) {
   const c = s?.chart;
   if (!c || !c.t?.length) return `<p class="muted small">Keine Chartdaten.</p>`;
   const W = 360, H = 230, L = 4, R = 64, T = 8, B = 18, n = c.t.length;
-  const zones = [["VAH", s.zone_vah], ["POC", s.zone_poc], ["VAL", s.zone_val]].filter(([, v]) => v != null);
+  const zones = [["Value Area oben", s.zone_vah], ["meistes Volumen", s.zone_poc], ["Value Area unten", s.zone_val]].filter(([, v]) => v != null);
   const lv = [s.entry, s.sl, s.tp3, s.box_top, s.box_bottom, s.box_wick_top, s.box_wick_bottom].filter((v) => v != null);
   let lo = Math.min(...c.l, ...lv), hi = Math.max(...c.h, ...lv);
   const pad = (hi - lo) * 0.04 || 1; lo -= pad; hi += pad;
@@ -237,10 +240,11 @@ function chartSvg(s) {
       `<rect x="${x(i) - bw / 2}" y="${y(Math.max(c.o[i], c.c[i]))}" width="${bw}" height="${Math.max(0.8, Math.abs(y(c.o[i]) - y(c.c[i])))}" fill="${col}"/>`);
   }
   const x0 = si != null ? x(si) : L;
-  for (const [v, col, lab] of [[s.tp3, "#22c55e", "TP"], [s.entry, "#38bdf8", "Entry"], [s.sl, "#ef4444", "SL"]]) {
+  for (const [v, col, lab] of [[s.tp3, "#22c55e", "Ziel"], [s.entry, "#38bdf8", "Einstieg"], [s.sl, "#ef4444", "Stop-Loss"]]) {
     if (v == null) continue;
     out.push(`<line x1="${x0}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${col}" stroke-width="1.3"/>`,
-      `<text x="${W - R + 3}" y="${y(v) + 3.5}" fill="${col}" font-size="10">${lab} ${nf(v)}</text>`);
+      `<text x="${W - R - 2}" y="${y(v) - 3}" fill="${col}" font-size="10" text-anchor="end">${lab}</text>`,
+      `<text x="${W - R + 3}" y="${y(v) + 3.5}" fill="${col}" font-size="10">${nf(v)}</text>`);
   }
   const ei = ix(s.exit_time);
   if (ei != null) out.push(`<circle cx="${x(ei)}" cy="${y(s.status === "Ziel" ? s.tp3 : String(s.status).startsWith("SL") ? s.sl : c.c[ei])}" r="3.5" fill="none" stroke="#f8fafc" stroke-width="1.5"/>`);
@@ -248,7 +252,7 @@ function chartSvg(s) {
   out.push(`<text x="${L}" y="${H - 4}" fill="#94a3b8" font-size="10">${fmt(c.t[0])}</text>`,
     `<text x="${W - R}" y="${H - 4}" fill="#94a3b8" font-size="10" text-anchor="end">${fmt(c.t[n - 1])}</text>`, `</svg>`);
   const per = (s.plan || "").split("/")[0];
-  return out.join("") + `<p class="muted small">${esc(per)}-Kerzen${c.step > 1 ? ` (je ${c.step} zusammengefasst)` : ""} · grau rechts = Volumen je Preis (orange = meistgehandelt) · lila = Box (Körper), hell = mit Dochten · gelb = Zonen Vorperiode · grau gestrichelt = Signal${ei != null ? " · Kreis = Ausstieg" : ""}</p>`;
+  return out.join("") + `<p class="muted small">${esc(per)}-Kerzen${c.step > 1 ? ` (je ${c.step} zusammengefasst)` : ""} · grau rechts = Volumen je Preis (orange = meistgehandelt) · lila = Box (Körper), hell = mit Dochten · gelb = Value Area und meistes Volumen der Vorperiode · grau gestrichelt = Signal${ei != null ? " · Kreis = Ausstieg" : ""}</p>`;
 }
 function renderInstruments() {
   const rows = [];
