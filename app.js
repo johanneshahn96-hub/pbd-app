@@ -150,8 +150,9 @@ function renderSignals() {
   for (const s of list) s._now = nowCalc(s, minCrv);
   $("#signals").innerHTML = list.length ? list.map((s) => `
     <div class="card ${s.direction} ${s.closed ? "closed" : ""} ${s._now?.weak ? "weak" : ""} ${s.id === hl ? "hl" : ""}" data-id="${esc(s.id)}">
-      <div class="top"><div class="t">${s.direction === "long" ? "▲ Long" : "▼ Short"} ${esc(s.name || s.cfd)}</div>${badge(s)}</div>
-      <div class="sub">${esc(s.cfd)} · ${esc(s.setup)} · ${dt(s.time)} · ${esc(s.plan)} · Box ${esc(s.shape)} an ${esc((s.zone || "–").toUpperCase())}${s.entry_limit != null ? ` · Limit ${nf(s.entry_limit)}` : ""}</div>
+      <div class="top"><div class="t">${s.direction === "long" ? "▲ Long" : "▼ Short"} ${esc(s.name || s.cfd)}${s.weg_frei ? ` <span class="badge free" title="Bis zum Ziel liegt kaum Volumen im Weg (Backtest: Trefferquote 48 %)">★ Freier Weg</span>` : ""}</div>${badge(s)}</div>
+      <div class="sub"><b>${esc(s.setup_name || s.setup)}</b>${s.sterne != null ? ` · <span class="stars" title="${esc((s.sterne_merkmale || []).join(", ") || "keine Merkmale erfüllt")}">${"★".repeat(s.sterne)}${"☆".repeat(3 - s.sterne)}</span>${(s.sterne_merkmale || []).length ? ` (${esc(s.sterne_merkmale.join(", "))})` : ""}` : ""}</div>
+      <div class="sub">${esc(s.cfd)} · ${dt(s.time)} · ${esc(s.plan)} · Box ${esc(s.shape)} an ${esc((s.zone || "–").toUpperCase())}${s.entry_limit != null ? ` · Limit ${nf(s.entry_limit)}` : ""}</div>
       <div class="kv">
         <div><span>Entry</span>${nf(s.entry)}</div><div><span>SL</span>${nf(s.sl)}</div>
         <div><span>TP</span>${nf(s.tp3)}</div><div><span>CRV</span>${nf(s.crv, 1)}</div>
@@ -169,7 +170,7 @@ function renderSignals() {
     const s = allSignals().find((x) => x.id === b.closest(".card").dataset.id);
     const n = nowCalc(s, 0);
     openTrade({ id: `m-${Date.now()}`, cfd: s.cfd, direction: s.direction, lots: n?.lots != null ? +n.lots.toFixed(3) : s.lots, open_time: new Date().toISOString(),
-      open_price: n?.lots != null ? s.last : s.entry, sl: s.sl, tp: s.tp3, signal_id: s.id, setup: s.setup, source: "manuell" }, true);
+      open_price: n?.lots != null ? s.last : s.entry, sl: s.sl, tp: s.tp3, signal_id: s.id, setup: s.setup_name || s.setup, source: "manuell" }, true);
   });
   $$("#signals .chartBtn").forEach((b) => b.onclick = () => {
     const card = b.closest(".card"), box = $(".chart", card);
@@ -311,7 +312,7 @@ let editing = null;
 function signalOptions(t) {
   const sigs = allSignals().filter((s) => !t.cfd || s.cfd.toUpperCase() === String(t.cfd).toUpperCase());
   return `<option value="">ohne Setup</option>` + sigs.map((s) =>
-    `<option value="${esc(s.id)}" ${s.id === t.signal_id ? "selected" : ""}>${esc(s.name || s.cfd)} ${esc(s.setup)} ${s.direction} ${dt(s.time)} (E ${nf(s.entry)})</option>`).join("");
+    `<option value="${esc(s.id)}" ${s.id === t.signal_id ? "selected" : ""}>${esc(s.name || s.cfd)} ${esc(s.setup_name || s.setup)} ${s.direction} ${dt(s.time)} (E ${nf(s.entry)})</option>`).join("");
 }
 function openTrade(t, isNew = false) {
   editing = { ...t };
@@ -337,7 +338,7 @@ $("#tradeDlg").addEventListener("close", async () => {
     t.open_time = fromLocalInput(f.open_time.value); t.close_time = fromLocalInput(f.close_time.value);
     t.signal_id = f.signal_id.value || null;
     const s = allSignals().find((x) => x.id === t.signal_id);
-    t.setup = s ? s.setup : "ohne Setup";
+    t.setup = s ? (s.setup_name || s.setup) : "ohne Setup";
     if (s && t.sl == null) t.sl = s.sl; // Plan-SL aus dem Signal
     await api("trades", { method: "POST", body: JSON.stringify({ trades: [t] }) });
   } else return;
@@ -410,7 +411,7 @@ function rowsToTrades(rows) {
     t.id = t.position ? `xs-${t.position}` : `xs-${cfd}-${t.open_time}-${t.open_price}`;
     const old = trades().find((x) => x.id === t.id);
     if (old) { for (const k of ["signal_id", "setup", "rule_ok", "notes", "sl", "tp"]) if (t[k] == null && old[k] != null) t[k] = old[k]; }
-    if (!t.signal_id) { const s = matchSignal(t); t.signal_id = s ? s.id : null; t.setup = s ? s.setup : "ohne Setup"; if (s && t.sl == null) t.sl = s.sl; }
+    if (!t.signal_id) { const s = matchSignal(t); t.signal_id = s ? s.id : null; t.setup = s ? (s.setup_name || s.setup) : "ohne Setup"; if (s && t.sl == null) t.sl = s.sl; }
     out.push(t);
   }
   return { trades: out, mapped: Object.keys(m) };

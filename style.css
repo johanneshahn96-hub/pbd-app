@@ -31,6 +31,7 @@ label { display:block; font-size:.8rem; color:var(--muted); margin:.3rem 0; }
 .kv div span { display:block; font-size:.7rem; color:var(--muted); }
 .badge { font-size:.72rem; padding:.1rem .45rem; border-radius:99px; background:var(--line); white-space:nowrap; }
 .badge.win { background:#14532d; color:#bbf7d0; } .badge.loss { background:#4c0519; color:#fecdd3; } .badge.run { background:#0c4a6e; color:#bae6fd; }
+.badge.free { background:#713f12; color:#fde68a; }
 .row { display:flex; gap:.5rem; flex-wrap:wrap; align-items:center; }
 .box { background:var(--card); border-radius:12px; padding:.6rem .8rem; margin-top:1rem; font-size:.85rem; }
 table { width:100%; border-collapse:collapse; font-size:.78rem; } td, th { padding:.25rem .3rem; border-bottom:1px solid var(--line); text-align:left; }
@@ -45,3 +46,5 @@ dialog::backdrop { background:rgba(0,0,0,.6); }
 #loginForm input, #pwForm input { margin-bottom:.5rem; }
 .chart { margin-top:.5rem; } .chartsvg { width:100%; height:auto; display:block; background:#0b1222; border-radius:8px; }
 .card.weak { opacity:.6; } .warn { color:#f59e0b; }
+
+.stars { color:#fbbf24; letter-spacing:.05em; }
