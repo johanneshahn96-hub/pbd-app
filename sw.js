@@ -1,5 +1,5 @@
 // Service Worker: App-Shell offline, Web-Push.
-const CACHE = "pbd-v13";
+const CACHE = "pbd-v14";
 const SHELL = ["./", "./index.html", "./app.js", "./style.css", "./manifest.webmanifest", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
