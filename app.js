@@ -97,6 +97,7 @@ async function load() {
     localStorage.setItem(LS.state, JSON.stringify(DATA));
     $("#login").hidden = true;
     if ($$(".tab").every((t) => t.hidden)) showTab("signals");
+    syncPush().catch(() => {});
   } catch (e) {
     if (e.message !== "401") $("#scanInfo").textContent = "offline – letzter Stand";
   }
@@ -462,16 +463,49 @@ $("#importParse").onclick = () => {
 
 // ---------- Push
 const b64ToU8 = (b) => { const p = "=".repeat((4 - (b.length % 4)) % 4); const r = atob((b + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(r, (c) => c.charCodeAt(0)); };
+const sha256 = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))]
+  .map((b) => b.toString(16).padStart(2, "0")).join("");
+const pushCapable = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+// Bei jedem App-Start: Ist Push erlaubt, wird das Abo dieses Geräts beim Server erneuert (oder neu angelegt).
+// Behebt verwaiste Abos, z. B. nach Neuinstallation der App auf dem Home-Bildschirm.
+let PUSH_SYNCED = false;
+async function syncPush() {
+  if (PUSH_SYNCED || !pushCapable() || Notification.permission !== "granted" || !DATA?.vapid_public) return;
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription()) ||
+    await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToU8(DATA.vapid_public) });
+  const id = await sha256(sub.endpoint);
+  const known = (DATA.push_devices || []).find((d) => d.id === id);
+  const fresh = known?.last_seen_at && Date.now() - Date.parse(known.last_seen_at) < 24 * 3600e3;
+  if (!fresh) await api("subscribe", { method: "POST", body: JSON.stringify(sub) });
+  PUSH_SYNCED = true;
+  if (!known) await load();
+}
 async function pushStatus() {
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-  if (!("serviceWorker" in navigator) || !("PushManager" in window))
+  if (!pushCapable())
     return standalone ? "Push wird von diesem Gerät nicht unterstützt (iOS 16.4+ nötig)." : "Erst zum Home-Bildschirm hinzufügen und von dort öffnen.";
   const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
-  return `${sub ? "Aktiv auf diesem Gerät." : "Auf diesem Gerät nicht aktiv."} Erlaubnis: ${Notification.permission}. Geräte gesamt: ${DATA?.push_subs ?? "?"}`;
+  const id = sub ? await sha256(sub.endpoint) : null;
+  const onServer = id && (DATA?.push_devices || []).some((d) => d.id === id);
+  const perm = { granted: "erlaubt", denied: "abgelehnt", default: "nicht gefragt" }[Notification.permission] || Notification.permission;
+  return `Dieses Gerät: ${sub ? (onServer ? "aktiv und beim Server registriert" : "aktiv, aber NICHT beim Server registriert – „Push aktivieren“ tippen") : "nicht aktiv"}. ` +
+    `Mitteilungen ${perm}. Registrierte Geräte: ${DATA?.push_subs ?? "?"}.`;
+}
+function renderPushLog() {
+  const own = (DATA?.push_devices || []).map((d) =>
+    `<li>${esc(d.host)} · angelegt ${dt(d.created_at)} · zuletzt geöffnet ${dt(d.last_seen_at)} · letzte Annahme durch Push-Dienst ${dt(d.last_ok_at)}` +
+    (d.last_error ? ` · <span class="err">Fehler ${esc(d.last_error)}</span>` : "") + "</li>").join("");
+  const log = (DATA?.push_log || []).map((l) =>
+    `<li>${dt(l.at)} · ${l.kind === "test" ? "Test" : "Signal"} · ${esc(l.title || "")} · gesendet ${l.sent}, Fehler ${l.failed}` +
+    ((l.errors || []).length ? ` · <span class="err">${esc(l.errors.join("; "))}</span>` : "") + "</li>").join("");
+  $("#pushLog").innerHTML = `<p class="muted small">Geräte</p><ul class="small">${own || "<li>keine</li>"}</ul>` +
+    `<p class="muted small">Letzte Benachrichtigungen</p><ul class="small">${log || "<li>noch keine protokolliert</li>"}</ul>`;
 }
 async function renderSettings() {
   $("#who").textContent = `Angemeldet als ${localStorage.getItem(LS.user) || "–"}`;
   $("#pushState").textContent = await pushStatus().catch((e) => e.message);
+  renderPushLog();
   const s = Object.values(DATA?.groups || {})[0]?.settings;
   $("#about").textContent = s ? `Risiko ${s.risk_pct} % von ${nf(s.account, 0)} € · Mindest-CRV ${s.min_crv}` : "";
 }
@@ -487,7 +521,13 @@ $("#pushOn").onclick = async () => {
     await load(); alert("Push aktiv.");
   } catch (e) { alert(e.message); }
 };
-$("#pushTest").onclick = async () => { try { const r = await api("test-push", { method: "POST" }); alert(`Gesendet: ${r.sent}, Fehler: ${r.failed}${r.note ? " – " + r.note : ""}`); } catch (e) { alert(e.message); } };
+$("#pushTest").onclick = async () => {
+  try {
+    const r = await api("test-push", { method: "POST" });
+    alert(`Gesendet: ${r.sent}, Fehler: ${r.failed}${r.note ? " – " + r.note : ""}${(r.errors || []).length ? "\n" + r.errors.join("\n") : ""}`);
+    load();
+  } catch (e) { alert(e.message); }
+};
 $("#pushOff").onclick = async () => {
   const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
   if (sub) { await api("unsubscribe", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }) }); await sub.unsubscribe(); }
