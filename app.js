@@ -163,7 +163,7 @@ $("#form").onsubmit = async (ev) => {
   ev.preventDefault();
   const b = $("#form button[type=submit]"), f = new FormData($("#form"));
   $("#formErr").textContent = ""; b.disabled = true; const txt = b.textContent; b.textContent = "Speichert …";
-  try { await onSave(f); $("#dlg").close(); render(); } catch (e) { if ($("#formErr")) $("#formErr").textContent = e.message === "Failed to fetch" || e.message === "Load failed" ? "Keine Verbindung. Bitte noch einmal speichern." : e.message; }
+  try { const next = await onSave(f); $("#dlg").close(); render(); if (next) next(); } catch (e) { if ($("#formErr")) $("#formErr").textContent = e.message === "Failed to fetch" || e.message === "Load failed" ? "Keine Verbindung. Bitte noch einmal speichern." : e.message; }
   b.disabled = false; b.textContent = txt;
 };
 // Screenshot verkleinern (längste Seite 1600 Punkte), damit das Speichern schnell geht
@@ -210,7 +210,9 @@ function openFinish(t) {
     if (!f.get("sign")) throw new Error("Bitte Gewinn oder Verlust wählen.");
     if (a == null) throw new Error("Bitte den Betrag als Zahl eingeben, zum Beispiel 42,50.");
     if (!f.get("error")) throw new Error("Bitte einen Fehler oder „Kein Fehler“ wählen.");
-    await store({ ...t, profit_eur: f.get("sign") === "Verlust" && a ? -a : a, error: f.get("error"), close_time: t.close_time || new Date().toISOString() }, "ende");
+    const done = { ...t, profit_eur: f.get("sign") === "Verlust" && a ? -a : a, error: f.get("error"), close_time: t.close_time || new Date().toISOString() };
+    await store(done, "ende");
+    return () => openDetail(done);   // danach alle Bilder zeigen
   });
 }
 async function openDetail(t) {
@@ -228,6 +230,15 @@ async function openDetail(t) {
   try {
     const { images } = await api(`images/${encodeURIComponent(t.id)}`);
     box.innerHTML = images.map((i) => `<h3>${i.kind === "ende" ? "Ende" : "Einstieg"}</h3><img alt="Chart beim ${i.kind === "ende" ? "Ende" : "Einstieg"}" src="data:image/jpeg;base64,${esc(i.data)}">`).join("");
+    if (images.some((i) => i.kind === "einstieg")) return;
+    // Startbild fehlt (zum Beispiel nachgetragener Trade): hier ergänzen
+    box.insertAdjacentHTML("afterbegin", `<h3>Einstieg</h3>${photo("Chart vom Start ergänzen")}<p class="err" role="alert"></p>`);
+    $(".photo input", box).onchange = async (ev) => {
+      const file = ev.target.files[0], txt = $(".photo span", box), err = $(".err", box); if (!file) return;
+      err.textContent = ""; txt.textContent = "Speichert …";
+      try { IMG = await shrink(file); await store(t, "einstieg"); $("#dlg").close(); render(); openDetail(t); }
+      catch { txt.textContent = "Chart vom Start ergänzen"; ev.target.value = ""; err.textContent = "Das Bild konnte nicht gespeichert werden. Bitte noch einmal versuchen."; }
+    };
   } catch { box.innerHTML = `<p class="err">Bilder konnten nicht geladen werden.</p>`; }
 }
 
