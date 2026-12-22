@@ -1,5 +1,5 @@
 // Service Worker: App-Hülle offline verfügbar.
-const CACHE = "pbd-v15";
+const CACHE = "pbd-v16";
 const SHELL = ["./", "./index.html", "./app.js", "./style.css", "./manifest.webmanifest", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {

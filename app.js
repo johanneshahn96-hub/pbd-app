@@ -201,10 +201,11 @@ $("#newTrade").onclick = () => {
 function openFinish(t) {
   const v = t.profit_eur;
   openForm(`<h2>Trade beenden</h2><p class="muted">${head(t)} · ${when(t.open_time)}</p>
+    ${photo("XTB-Übersicht vom Ende wählen")}
     <h3>Ergebnis</h3>${chips("sign", ["Gewinn", "Verlust"], v == null ? "" : v < 0 ? "Verlust" : "Gewinn")}
-    <input name="amount" inputmode="decimal" placeholder="Betrag in Euro" aria-label="Betrag in Euro" value="${v == null ? "" : String(Math.abs(v)).replace(".", ",")}">
+    <input name="amount" inputmode="decimal" placeholder="„Gewinn/Verlust“ aus XTB in Euro" aria-label="Gewinn oder Verlust aus XTB in Euro" value="${v == null ? "" : String(Math.abs(v)).replace(".", ",")}">
     <h3>Was lief falsch?</h3>${chips("error", ERRORS, t.error)}
-    ${photo("Screenshot vom Ende (freiwillig)")}${buttons("Speichern")}`, async (f) => {
+    ${buttons("Speichern")}`, async (f) => {
     const a = parseNum(f.get("amount"));
     if (!f.get("sign")) throw new Error("Bitte Gewinn oder Verlust wählen.");
     if (a == null) throw new Error("Bitte den Betrag als Zahl eingeben, zum Beispiel 42,50.");
