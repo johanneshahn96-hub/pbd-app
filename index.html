@@ -7,122 +7,62 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="PbD">
+<meta name="apple-mobile-web-app-title" content="Journal">
 <meta name="robots" content="noindex, nofollow">
-<title>PbD-Signale</title>
+<title>Trading-Journal</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=2">
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<header>
-  <h1>PbD</h1>
-  <span id="scanInfo" class="muted"></span>
-  <button id="refresh" class="icon" aria-label="Aktualisieren">↻</button>
-</header>
+<header><h1>Trading-Journal</h1><span id="info" class="muted" role="status"></span></header>
 
 <main>
   <section id="login" hidden>
     <form id="loginForm">
       <h2 id="loginTitle">Anmelden</h2>
-      <p id="loginHint" class="muted small" hidden>Einmalig: Benutzername und Passwort festlegen. Einrichtungscode steht im Projekt-Chat.</p>
-      <input id="userInput" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Benutzername">
-      <input id="pwInput" name="password" type="password" autocomplete="current-password" placeholder="Passwort">
-      <input id="pw2Input" type="password" autocomplete="new-password" placeholder="Passwort wiederholen" hidden>
-      <input id="codeInput" autocomplete="off" autocapitalize="none" placeholder="Einrichtungscode" hidden>
+      <input id="userInput" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Benutzername" aria-label="Benutzername">
+      <input id="pwInput" name="password" type="password" autocomplete="current-password" placeholder="Passwort" aria-label="Passwort">
+      <div id="setupBox" hidden>
+        <input id="pw2Input" type="password" autocomplete="new-password" placeholder="Passwort wiederholen" aria-label="Passwort wiederholen">
+        <input id="codeInput" autocomplete="off" autocapitalize="none" placeholder="Einrichtungscode" aria-label="Einrichtungscode">
+      </div>
       <button id="loginBtn" type="submit" class="primary">Anmelden</button>
       <p id="loginErr" class="err"></p>
     </form>
   </section>
 
-  <section id="tab-signals" class="tab">
-    <div class="filters">
-      <label><input type="checkbox" id="fOpen" checked> nur aktive</label>
-      <select id="fKind"><option value="">alle</option><option value="future">Indizes/Gold</option><option value="stock">Aktien</option></select>
-    </div>
-    <div id="signals"></div>
-    <details class="box"><summary>Instrumente / Scan-Status</summary><div id="instruments"></div></details>
+  <section id="tab-journal" class="tab" hidden>
+    <button id="newTrade" class="primary big">+ Neuer Trade</button>
+    <div id="open"></div>
+    <div id="closed"></div>
   </section>
 
-  <section id="tab-trades" class="tab" hidden>
-    <div id="stats"></div>
-    <div class="row"><button id="newTrade" class="primary">+ Trade</button></div>
-    <h3>Offen</h3><div id="openTrades"></div>
-    <h3>Geschlossen</h3><div id="closedTrades"></div>
-  </section>
+  <section id="tab-stats" class="tab" hidden><div id="stats"></div></section>
 
-  <section id="tab-import" class="tab" hidden>
-    <h2>Import geschlossener Trades</h2>
-    <ol class="muted small">
-      <li>xStation (Browser) → Konto-Historie → Geschlossene Positionen → Export (XLSX oder CSV).</li>
-      <li>Datei hier auswählen (iPhone: „Dateien“). Vorschau prüfen, dann speichern.</li>
-    </ol>
-    <input type="file" id="importFile" accept=".xlsx,.xls,.csv,text/csv">
-    <p class="muted small">Oder Tabelle einfügen (Kopfzeile + Zeilen, Tab/Semikolon/Komma getrennt):</p>
-    <textarea id="importText" rows="5" placeholder="Position;Symbol;Typ;Volumen;Eröffnungszeit;Eröffnungskurs;Schlusszeit;Schlusskurs;Gewinn"></textarea>
-    <button id="importParse">Vorschau</button>
-    <div id="importPreview"></div>
-  </section>
-
-  <section id="tab-settings" class="tab" hidden>
-    <h2>Benachrichtigungen</h2>
-    <p id="pushState" class="muted"></p>
-    <button id="pushOn" class="primary">Push aktivieren</button>
-    <button id="pushTest">Test senden</button>
-    <button id="pushOff">Push deaktivieren</button>
-    <details class="box"><summary>Zustellprotokoll</summary><div id="pushLog"></div></details>
-    <p class="muted small">iPhone: Push geht nur, wenn die App über Teilen → „Zum Home-Bildschirm“ installiert und von dort geöffnet ist (iOS 16.4+).</p>
+  <section id="tab-more" class="tab" hidden>
     <h2>Zugang</h2>
     <p id="who" class="muted small"></p>
     <details class="box"><summary>Passwort ändern</summary>
       <form id="pwForm">
-        <input id="pwOld" type="password" autocomplete="current-password" placeholder="Altes Passwort">
-        <input id="pwNew" type="password" autocomplete="new-password" placeholder="Neues Passwort (mind. 8 Zeichen)">
-        <input id="pwNew2" type="password" autocomplete="new-password" placeholder="Neues Passwort wiederholen">
+        <input id="pwOld" type="password" autocomplete="current-password" placeholder="Altes Passwort" aria-label="Altes Passwort">
+        <input id="pwNew" type="password" autocomplete="new-password" placeholder="Neues Passwort (mindestens 8 Zeichen)" aria-label="Neues Passwort">
+        <input id="pwNew2" type="password" autocomplete="new-password" placeholder="Neues Passwort wiederholen" aria-label="Neues Passwort wiederholen">
         <button type="submit" class="primary">Speichern</button>
         <p id="pwErr" class="err"></p>
       </form>
     </details>
     <button id="logout">Abmelden</button>
-    <h2>Info</h2>
-    <p class="muted small" id="about"></p>
   </section>
 </main>
 
 <nav>
-  <button data-tab="signals" class="active">Signale</button>
-  <button data-tab="trades">Trades</button>
-  <button data-tab="import">Import</button>
-  <button data-tab="settings">Mehr</button>
+  <button data-tab="journal">Journal</button>
+  <button data-tab="stats">Auswertung</button>
+  <button data-tab="more">Mehr</button>
 </nav>
 
-<dialog id="tradeDlg">
-  <form method="dialog" id="tradeForm">
-    <h3 id="tradeTitle">Trade</h3>
-    <div class="grid2">
-      <label>CFD<input name="cfd" required></label>
-      <label>Richtung<select name="direction"><option value="long">long</option><option value="short">short</option></select></label>
-      <label>Lots<input name="lots" inputmode="decimal"></label>
-      <label>Eröffnet<input name="open_time" type="datetime-local"></label>
-      <label>Einstieg<input name="open_price" inputmode="decimal"></label>
-      <label>SL (Plan)<input name="sl" inputmode="decimal"></label>
-      <label>TP<input name="tp" inputmode="decimal"></label>
-      <label>Geschlossen<input name="close_time" type="datetime-local"></label>
-      <label>Ausstieg<input name="close_price" inputmode="decimal"></label>
-      <label>Ergebnis € (netto)<input name="profit_eur" inputmode="decimal"></label>
-      <label>Swap €<input name="swap_eur" inputmode="decimal"></label>
-      <label>Regeln eingehalten<select name="rule_ok"><option value="">–</option><option value="1">ja</option><option value="0">nein</option></select></label>
-    </div>
-    <label>Setup<select name="signal_id"></select></label>
-    <label>Notiz<textarea name="notes" rows="2"></textarea></label>
-    <div class="row">
-      <button value="cancel" formnovalidate>Abbrechen</button>
-      <button id="tradeDelete" value="delete" class="danger" formnovalidate>Löschen</button>
-      <button value="save" class="primary">Speichern</button>
-    </div>
-  </form>
-</dialog>
-
+<dialog id="dlg"><form id="form"></form></dialog>
 <script src="./app.js"></script>
 </body>
 </html>

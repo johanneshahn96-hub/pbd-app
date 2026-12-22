@@ -1,5 +1,5 @@
-// Service Worker: App-Shell offline, Web-Push.
-const CACHE = "pbd-v14";
+// Service Worker: App-Hülle offline verfügbar.
+const CACHE = "pbd-v15";
 const SHELL = ["./", "./index.html", "./app.js", "./style.css", "./manifest.webmanifest", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
@@ -17,21 +17,4 @@ self.addEventListener("fetch", (e) => {
     if (r.ok) { const cp = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, cp)); }
     return r;
   }).catch(() => caches.match(e.request).then((r) => r || caches.match("./index.html"))));
-});
-
-self.addEventListener("push", (e) => {
-  let d = {};
-  try { d = e.data ? e.data.json() : {}; } catch { d = { title: "PbD", body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || "PbD-Signal", {
-    body: d.body || "", tag: d.tag, icon: "./icons/icon-192.png", badge: "./icons/icon-192.png",
-    data: { url: new URL(d.url || "./", self.registration.scope).href },
-  }));
-});
-self.addEventListener("notificationclick", (e) => {
-  e.notification.close();
-  const url = (e.notification.data && e.notification.data.url) || self.registration.scope;
-  e.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((cs) => {
-    for (const c of cs) { if ("focus" in c) { c.navigate(url).catch(() => {}); return c.focus(); } }
-    return self.clients.openWindow(url);
-  }));
 });
