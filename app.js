@@ -121,7 +121,7 @@ async function load() {
     const s = await api("state");
     TRADES = s.trades || []; IMGS = {}; INBOX = [...INBOX.filter((x) => x.pasted), ...(s.inbox || [])];
     for (const i of s.images || []) (IMGS[i.trade_id] ||= {})[i.kind] = i.v;
-    keep(); $("#info").textContent = ""; render(); preload();
+    keep(); $("#info").textContent = ""; render(); if (INBOX.length) ocrWorker().catch(() => {}); preload();
   } catch (e) { if (KEY) $("#info").textContent = "Keine Verbindung"; }
 }
 
@@ -183,7 +183,7 @@ opt("#paste").onclick = async () => {
   } catch (e) { msg.textContent = e.name === "NotAllowedError" ? "Nicht eingefügt. Tippe noch einmal und bestätige das kleine Feld „Einfügen“." : none; }
 };
 // Fertiger Text für „Kurzbefehl beschreiben“ (iOS 27): Das iPhone baut daraus den Kurzbefehl, auch der Code steht schon drin
-const shortcutText = (key) => `Empfange Bilder aus dem Share-Sheet. Rufe dann Inhalte von der URL ${API}/inbox ab, mit Methode POST, einem Header namens x-pbd-upload mit dem Wert ${key} und der Kurzbefehleingabe als Datei im Haupttext. Zeige danach die Antwort als Mitteilung an.`;
+const shortcutText = (key) => `Empfange Bilder aus dem Share-Sheet. Rufe dann Inhalte von der URL ${API}/inbox ab, mit Methode POST, einem Header namens x-pbd-upload mit dem Wert ${key} und der in JPEG konvertierten Kurzbefehleingabe als Datei im Haupttext. Konvertiere das Bild also vor dem Senden in JPEG. Zeige danach die Antwort als Mitteilung an.`;
 opt("#keyNew").onclick = async () => {
   if (!confirm("Neuen Text erzeugen? Ein bereits eingerichteter Kurzbefehl funktioniert danach nicht mehr.")) return;
   $("#keyMsg").textContent = "";
@@ -449,6 +449,11 @@ async function openDetail(t) {
 $("#viewClose").onclick = () => $("#view").close();
 $("#view img").onclick = () => $("#view").classList.toggle("zoom");
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  const had = !!navigator.serviceWorker.controller; let done = false;
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+  // Neue Version ist fertig geladen: einmal neu starten, aber nie mitten in einer Eingabe
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !done && !$("#dlg").open && !INBOX.some((x) => x.pasted)) { done = true; location.reload(); } });
+}
 document.addEventListener("visibilitychange", () => { if (!document.hidden && KEY && !$("#dlg").open) load(); });
 load();
