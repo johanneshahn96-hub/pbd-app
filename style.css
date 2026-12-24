@@ -63,3 +63,4 @@ dl { margin:1rem 0 0; } dl div { display:flex; justify-content:space-between; ga
 @media (prefers-reduced-motion:reduce) { *, dialog[open] { animation:none !important; transition:none !important; } }
 .shot { display:flex; gap:.8rem; margin-top:0; } .shot img { width:96px; height:190px; flex:none; object-fit:contain; background:#000; border-radius:6px; } .shot > div { flex:1; min-width:0; display:grid; gap:.5rem; align-content:start; } .shot .err { margin:0; }
 #keyNew { margin-top:.8rem; }
+#paste { margin-top:.6rem; }

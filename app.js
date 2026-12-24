@@ -19,7 +19,7 @@ try { TRADES = JSON.parse(localStorage.getItem(LS.state) || "[]"); } catch { /* 
 
 let IMGS = {};   // welche Bilder es gibt: { Trade: { einstieg: Stand, ende: Stand } }
 try { IMGS = JSON.parse(localStorage.getItem(LS.imgs) || "{}"); } catch { /* leer */ }
-let INBOX = [];   // Bilder vom Kurzbefehl, die noch keinem Trade zugeordnet sind: { id, at }
+let INBOX = [];   // Bilder ohne Trade: { id, at }, eingefügt (pasted, nur auf dem Gerät) oder vom Kurzbefehl
 const keep = () => { localStorage.setItem(LS.state, JSON.stringify(TRADES)); localStorage.setItem(LS.imgs, JSON.stringify(IMGS)); };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -118,7 +118,7 @@ async function load() {
   render(); $("#info").textContent = "lädt …";
   try {
     const s = await api("state");
-    TRADES = s.trades || []; IMGS = {}; INBOX = s.inbox || [];
+    TRADES = s.trades || []; IMGS = {}; INBOX = [...INBOX.filter((x) => x.pasted), ...(s.inbox || [])];
     for (const i of s.images || []) (IMGS[i.trade_id] ||= {})[i.kind] = i.v;
     keep(); $("#info").textContent = ""; render(); preload();
   } catch (e) { if (KEY) $("#info").textContent = "Keine Verbindung"; }
@@ -153,7 +153,7 @@ async function shotBlob(id) {
 let SHOT_URLS = [];
 function renderInbox(open) {
   const box = $("#inbox"); SHOT_URLS.forEach((u) => URL.revokeObjectURL(u)); SHOT_URLS = [];
-  box.innerHTML = INBOX.length ? `<h3>Neues Bild</h3>${INBOX.map((s) => `<div class="box shot" data-id="${esc(s.id)}"><img alt="Gesendeter Screenshot"><div><small>${when(s.at)} gesendet</small>
+  box.innerHTML = INBOX.length ? `<h3>Neues Bild</h3>${INBOX.map((s) => `<div class="box shot" data-id="${esc(s.id)}"><img alt="Screenshot"><div><small>${when(s.at)} ${s.pasted ? "eingefügt" : "gesendet"}</small>
     <button class="primary" data-new>Neuer Trade</button>${open.map((t) => `<button data-end="${esc(t.id)}">${esc(t.cfd)} ${t.direction === "long" ? "Long" : "Short"} beenden</button>`).join("")}<button class="danger" data-drop>Verwerfen</button>
     <p class="err" role="alert"></p></div></div>`).join("")}` : "";
   $$(".shot", box).forEach((el) => {
@@ -165,10 +165,22 @@ function renderInbox(open) {
     shotBlob(id).then((b) => { if (!el.isConnected) return; const u = URL.createObjectURL(b); SHOT_URLS.push(u); $("img", el).src = u; }).catch(() => {});
     $("[data-new]", el).onclick = run(async () => openNew({ id, file: await shotBlob(id) }));
     $$("[data-end]", el).forEach((b) => (b.onclick = run(async () => openFinish(TRADES.find((t) => t.id === b.dataset.end), { id, file: await shotBlob(id) }))));
-    $("[data-drop]", el).onclick = run(async () => { if (!confirm("Dieses Bild verwerfen?")) return; await api(`inbox/${id}`, { method: "DELETE" }); dropShot(id); render(); });
+    $("[data-drop]", el).onclick = run(async () => { if (!confirm("Dieses Bild verwerfen?")) return; if (!INBOX.find((s) => s.id === id)?.pasted) await api(`inbox/${id}`, { method: "DELETE" }); dropShot(id); render(); });
   });
 }
 function dropShot(id) { INBOX = INBOX.filter((s) => s.id !== id); SHOTS.delete(id); }
+// Bild aus der Zwischenablage. Der Zugriff muss direkt im Tippen starten, sonst lehnt das iPhone ihn ab
+$("#paste").onclick = async () => {
+  const msg = $("#pasteMsg"), none = "Kein Bild kopiert. Beim Screenshot: Haken antippen, dann „Kopieren und löschen“."; msg.textContent = "";
+  try {
+    let blob = null;
+    for (const item of await navigator.clipboard.read()) { const type = item.types.find((x) => x.startsWith("image/")); if (type) { blob = await item.getType(type); break; } }
+    if (!blob) { msg.textContent = none; return; }
+    const id = `pasted-${Date.now()}`;
+    SHOTS.set(id, blob); INBOX = [{ id, at: new Date().toISOString(), pasted: true }, ...INBOX]; render();
+    $("#inbox").scrollIntoView({ block: "center" });
+  } catch (e) { msg.textContent = e.name === "NotAllowedError" ? "Nicht eingefügt. Tippe noch einmal und bestätige das kleine Feld „Einfügen“." : none; }
+};
 $("#keyNew").onclick = async () => {
   if (!confirm("Neuen Code erzeugen? Ein bisheriger Code funktioniert danach nicht mehr.")) return;
   $("#keyMsg").textContent = "";
