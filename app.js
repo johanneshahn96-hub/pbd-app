@@ -1,6 +1,7 @@
 "use strict";
 // Trading-Journal: Trade mit Screenshot und Grund anlegen, danach Ergebnis und Fehler antippen. Kurse und Zeiten liest ocr.js aus den Bildern.
 const $ = (s, el = document) => el.querySelector(s);
+const opt = (s) => $(s) || {};   // fehlt in einer älteren, zwischengespeicherten Seite: App muss trotzdem starten
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const LS = { key: "pbd_key", user: "pbd_user", state: "journal_state", imgs: "journal_imgs" };
 const API = "https://yeksfznkywqxqvhirenw.supabase.co/functions/v1/pbd-api"; // Supabase Edge Function
@@ -108,7 +109,7 @@ $("#pwForm").onsubmit = async (ev) => {
 };
 $("#logout").onclick = async () => {
   await post("logout", {}).catch(() => {});
-  setKey(""); TRADES = []; IMGS = {}; INBOX = []; SHOTS.clear(); $("#keyBox").hidden = true; $("#keyOut").value = ""; localStorage.removeItem(LS.state); localStorage.removeItem(LS.imgs); if (window.caches) await caches.delete(PICS).catch(() => {}); showLogin();
+  setKey(""); TRADES = []; IMGS = {}; INBOX = []; SHOTS.clear(); opt("#keyBox").hidden = true; opt("#keyOut").value = ""; localStorage.removeItem(LS.state); localStorage.removeItem(LS.imgs); if (window.caches) await caches.delete(PICS).catch(() => {}); showLogin();
 };
 
 async function load() {
@@ -152,7 +153,7 @@ async function shotBlob(id) {
 }
 let SHOT_URLS = [];
 function renderInbox(open) {
-  const box = $("#inbox"); SHOT_URLS.forEach((u) => URL.revokeObjectURL(u)); SHOT_URLS = [];
+  const box = $("#inbox"); if (!box) return; SHOT_URLS.forEach((u) => URL.revokeObjectURL(u)); SHOT_URLS = [];
   box.innerHTML = INBOX.length ? `<h3>Neues Bild</h3>${INBOX.map((s) => `<div class="box shot" data-id="${esc(s.id)}"><img alt="Screenshot"><div><small>${when(s.at)} ${s.pasted ? "eingefügt" : "gesendet"}</small>
     <button class="primary" data-new>Neuer Trade</button>${open.map((t) => `<button data-end="${esc(t.id)}">${esc(t.cfd)} ${t.direction === "long" ? "Long" : "Short"} beenden</button>`).join("")}<button class="danger" data-drop>Verwerfen</button>
     <p class="err" role="alert"></p></div></div>`).join("")}` : "";
@@ -170,7 +171,7 @@ function renderInbox(open) {
 }
 function dropShot(id) { INBOX = INBOX.filter((s) => s.id !== id); SHOTS.delete(id); }
 // Bild aus der Zwischenablage. Der Zugriff muss direkt im Tippen starten, sonst lehnt das iPhone ihn ab
-$("#paste").onclick = async () => {
+opt("#paste").onclick = async () => {
   const msg = $("#pasteMsg"), none = "Kein Bild kopiert. Beim Screenshot: Haken antippen, dann „Kopieren und löschen“."; msg.textContent = "";
   try {
     let blob = null;
@@ -183,12 +184,12 @@ $("#paste").onclick = async () => {
 };
 // Fertiger Text für „Kurzbefehl beschreiben“ (iOS 27): Das iPhone baut daraus den Kurzbefehl, auch der Code steht schon drin
 const shortcutText = (key) => `Nimm ein Bildschirmfoto auf. Rufe dann Inhalte von der URL ${API}/inbox ab, mit Methode POST, einem Header namens x-pbd-upload mit dem Wert ${key} und dem Bildschirmfoto als Datei im Haupttext. Zeige danach die Antwort als Mitteilung an.`;
-$("#keyNew").onclick = async () => {
+opt("#keyNew").onclick = async () => {
   if (!confirm("Neuen Text erzeugen? Ein bereits eingerichteter Kurzbefehl funktioniert danach nicht mehr.")) return;
   $("#keyMsg").textContent = "";
   try { $("#keyOut").value = shortcutText((await post("uploadkey", {})).key); $("#keyBox").hidden = false; } catch (e) { $("#keyMsg").textContent = e.message; }
 };
-$("#keyCopy").onclick = async () => {
+opt("#keyCopy").onclick = async () => {
   try { await navigator.clipboard.writeText($("#keyOut").value); $("#keyMsg").textContent = "Kopiert."; } catch { $("#keyOut").select(); $("#keyMsg").textContent = "Bitte markieren und kopieren."; }
 };
 
