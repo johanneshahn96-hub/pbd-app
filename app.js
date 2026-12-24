@@ -19,6 +19,7 @@ try { TRADES = JSON.parse(localStorage.getItem(LS.state) || "[]"); } catch { /* 
 
 let IMGS = {};   // welche Bilder es gibt: { Trade: { einstieg: Stand, ende: Stand } }
 try { IMGS = JSON.parse(localStorage.getItem(LS.imgs) || "{}"); } catch { /* leer */ }
+let INBOX = [];   // Bilder vom Kurzbefehl, die noch keinem Trade zugeordnet sind: { id, at }
 const keep = () => { localStorage.setItem(LS.state, JSON.stringify(TRADES)); localStorage.setItem(LS.imgs, JSON.stringify(IMGS)); };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -107,7 +108,7 @@ $("#pwForm").onsubmit = async (ev) => {
 };
 $("#logout").onclick = async () => {
   await post("logout", {}).catch(() => {});
-  setKey(""); TRADES = []; IMGS = {}; localStorage.removeItem(LS.state); localStorage.removeItem(LS.imgs); if (window.caches) await caches.delete(PICS).catch(() => {}); showLogin();
+  setKey(""); TRADES = []; IMGS = {}; INBOX = []; SHOTS.clear(); $("#keyBox").hidden = true; $("#keyOut").value = ""; localStorage.removeItem(LS.state); localStorage.removeItem(LS.imgs); if (window.caches) await caches.delete(PICS).catch(() => {}); showLogin();
 };
 
 async function load() {
@@ -117,7 +118,7 @@ async function load() {
   render(); $("#info").textContent = "lädt …";
   try {
     const s = await api("state");
-    TRADES = s.trades || []; IMGS = {};
+    TRADES = s.trades || []; IMGS = {}; INBOX = s.inbox || [];
     for (const i of s.images || []) (IMGS[i.trade_id] ||= {})[i.kind] = i.v;
     keep(); $("#info").textContent = ""; render(); preload();
   } catch (e) { if (KEY) $("#info").textContent = "Keine Verbindung"; }
@@ -143,6 +144,42 @@ async function preload() {
   preloading = false;
 }
 
+// ---------- Eingang: Bilder vom Kurzbefehl
+const SHOTS = new Map();   // schon geladene Bilder
+async function shotBlob(id) {
+  if (!SHOTS.has(id)) { const r = await api(`inbox/${id}`); SHOTS.set(id, await (await fetch(`data:${r.type};base64,${r.data}`)).blob()); }
+  return SHOTS.get(id);
+}
+let SHOT_URLS = [];
+function renderInbox(open) {
+  const box = $("#inbox"); SHOT_URLS.forEach((u) => URL.revokeObjectURL(u)); SHOT_URLS = [];
+  box.innerHTML = INBOX.length ? `<h3>Neues Bild</h3>${INBOX.map((s) => `<div class="box shot" data-id="${esc(s.id)}"><img alt="Gesendeter Screenshot"><div><small>${when(s.at)} gesendet</small>
+    <button class="primary" data-new>Neuer Trade</button>${open.map((t) => `<button data-end="${esc(t.id)}">${esc(t.cfd)} ${t.direction === "long" ? "Long" : "Short"} beenden</button>`).join("")}<button class="danger" data-drop>Verwerfen</button>
+    <p class="err" role="alert"></p></div></div>`).join("")}` : "";
+  $$(".shot", box).forEach((el) => {
+    const id = el.dataset.id, run = (fn) => async () => {
+      $$("button", el).forEach((b) => (b.disabled = true)); $(".err", el).textContent = "";
+      try { await fn(); } catch (e) { $(".err", el).textContent = e.message === "Load failed" || e.message === "Failed to fetch" ? "Keine Verbindung. Bitte noch einmal versuchen." : e.message; }
+      $$("button", el).forEach((b) => (b.disabled = false));
+    };
+    shotBlob(id).then((b) => { if (!el.isConnected) return; const u = URL.createObjectURL(b); SHOT_URLS.push(u); $("img", el).src = u; }).catch(() => {});
+    $("[data-new]", el).onclick = run(async () => openNew({ id, file: await shotBlob(id) }));
+    $$("[data-end]", el).forEach((b) => (b.onclick = run(async () => openFinish(TRADES.find((t) => t.id === b.dataset.end), { id, file: await shotBlob(id) }))));
+    $("[data-drop]", el).onclick = run(async () => { if (!confirm("Dieses Bild verwerfen?")) return; await api(`inbox/${id}`, { method: "DELETE" }); dropShot(id); render(); });
+  });
+}
+function dropShot(id) { INBOX = INBOX.filter((s) => s.id !== id); SHOTS.delete(id); }
+$("#keyNew").onclick = async () => {
+  if (!confirm("Neuen Code erzeugen? Ein bisheriger Code funktioniert danach nicht mehr.")) return;
+  $("#keyMsg").textContent = "";
+  try { $("#keyOut").value = (await post("uploadkey", {})).key; $("#keyBox").hidden = false; } catch (e) { $("#keyMsg").textContent = e.message; }
+};
+$$("[data-copy]").forEach((b) => (b.onclick = async () => {
+  const f = $(`#${b.dataset.copy}`);
+  try { await navigator.clipboard.writeText(f.value); $("#keyMsg").textContent = "Kopiert."; } catch { f.select(); $("#keyMsg").textContent = "Bitte markieren und kopieren."; }
+}));
+$("#keyUrl").value = `${API}/inbox`;
+
 // ---------- Listen
 function showTab(name) {
   $$(".tab").forEach((t) => (t.hidden = t.id !== `tab-${name}`));
@@ -162,6 +199,7 @@ function card(t) {
 function render() {
   const s = [...TRADES].sort((a, b) => from(b).localeCompare(from(a)));
   const o = s.filter(isOpen), c = s.filter((t) => !isOpen(t));
+  renderInbox(o);
   $("#open").innerHTML = o.length ? `<h3>Offen</h3>${o.map(card).join("")}` : "";
   $("#closed").innerHTML = c.length ? `<h3>Beendet</h3>${c.map(card).join("")}` : o.length ? "" : `<p class="muted empty">Noch keine Trades. Beim Einstieg: Screenshot vom Chart machen und oben eintragen.</p>`;
   const find = (b) => TRADES.find((t) => t.id === b.dataset.id);
@@ -231,24 +269,25 @@ function market(name) {
   if (known) return { cfd: known[1], other: "" };
   return { cfd: /^[A-Z]{2,}\d|^(OIL|SILVER|NATGAS|VIX|BITCOIN|[A-Z]{6}$)/.test(n) ? "Andere" : "Aktie", other: n };
 }
+let USED = null;   // Bild aus dem Eingang, das im offenen Formular steckt
 let IMG = null, onSave = null, onRead = null, READING = null;
 function openForm(html, save, read = null) {   // read = { kind, fill }: Bild auslesen und Felder ausfüllen
-  IMG = null; onSave = save; onRead = read; READING = null;
+  IMG = null; USED = null; onSave = save; onRead = read; READING = null;
   if (read) ocrWorker().catch(() => {});   // Texterkennung schon vorbereiten
   const f = $("#form"); f.innerHTML = html;
   $("#back").onclick = () => $("#dlg").close();
   if ($("#cancel")) $("#cancel").onclick = () => $("#dlg").close();
   const inp = $(".photo input", f);
-  if (inp) inp.onchange = async () => {
-    const file = inp.files[0]; if (!file) return;
-    $("#formErr").textContent = "";
-    try {
-      IMG = await shrink(file);
-      const im = $(".photo img", f); im.src = IMG; im.hidden = false; $(".photo span", f).textContent = "Anderes Bild wählen";
-      if (onRead) readInto(file);
-    } catch { IMG = null; $("#formErr").textContent = "Das Bild konnte nicht gelesen werden."; }
-  };
+  if (inp) inp.onchange = () => { if (inp.files[0]) usePhoto(inp.files[0]); };
   $("#dlg").showModal(); $("#dlg").scrollTop = 0;
+}
+async function usePhoto(file, id = null) {   // id: Bild kommt aus dem Eingang
+  const f = $("#form"); $("#formErr").textContent = "";
+  try {
+    IMG = await shrink(file); USED = id;
+    const im = $(".photo img", f); im.src = IMG; im.hidden = false; $(".photo span", f).textContent = "Anderes Bild wählen";
+    if (onRead) readInto(file);
+  } catch { IMG = null; USED = null; $("#formErr").textContent = "Das Bild konnte nicht gelesen werden."; }
 }
 function readInto(file) {
   const out = $("#read"), { kind, fill } = onRead, job = (async () => {
@@ -279,7 +318,8 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 async function store(t, kind) {
-  const img = IMG, r = await post("trade", { trade: t, image: img ? { kind, data: img.split(",")[1] } : null });
+  const img = IMG, used = USED, r = await post("trade", { trade: t, image: img ? { kind, data: img.split(",")[1] } : null, inbox: used });
+  if (used) dropShot(used);
   TRADES = [t, ...TRADES.filter((x) => x.id !== t.id)];
   if (img) {
     (IMGS[t.id] ||= {})[kind] = r.v;
@@ -292,7 +332,8 @@ const EUROS = { target_eur: "Gewinn am Ziel in Euro", stop_eur: "Verlust am Stop
 const euroFields = (t) => Object.entries(EUROS).map(([k, l]) => field(k, l, t[k] == null ? "" : num(Math.abs(t[k])))).join("");
 function euros(f) { const o = numbers(f, EUROS); if (o.stop_eur) o.stop_eur = -o.stop_eur; return o; }   // Verlust wird negativ gespeichert
 const readBox = `<p id="read" class="read" role="status"></p>`;
-$("#newTrade").onclick = () => {
+$("#newTrade").onclick = () => openNew();
+function openNew(shot) {
   const start = new Date().toISOString(), id = `t-${Date.now()}`;
   openForm(`${bar("Neuer Trade")}${photo("Screenshot vom Chart wählen")}${readBox}
     <h3>Markt</h3>${chips("cfd", MARKETS)}<label class="field" id="otherBox" hidden><span>Name</span><input name="other" placeholder="Wird aus dem Bild gelesen" maxlength="40" autocomplete="off"></label>
@@ -314,8 +355,9 @@ $("#newTrade").onclick = () => {
     return miss.length ? `Nicht erkannt: ${miss.join(", ")}. Bitte ergänzen, falls bekannt.` : "Ausgelesen. Bitte kurz prüfen.";
   } });
   $$("#form [name=cfd]").forEach((r) => (r.onchange = () => { $("#otherBox").hidden = !["Aktie", "Andere"].includes(r.value); }));
-};
-function openFinish(t) {
+  if (shot) usePhoto(shot.file, shot.id);
+}
+function openFinish(t, shot) {
   const v = t.profit_eur;
   openForm(`${bar(t.close_time ? "Ergebnis ändern" : "Trade beenden")}<p class="lead ${t.direction}"><span>${head(t)}</span></p>
     ${photo(IMGS[t.id]?.ende ? "Neue XTB-Übersicht wählen" : "XTB-Übersicht vom Ende wählen")}${readBox}
@@ -348,6 +390,7 @@ function openFinish(t) {
     const miss = [["profit", "Betrag"], ["entry", "Einstieg"], ["exit", "Ausstieg"], ["start_at", "Von"], ["end_at", "Bis"]].filter(([k]) => x[k] == null).map(([, l]) => l);
     return miss.length ? `Nicht erkannt: ${miss.join(", ")}. Bitte selbst eintragen.` : "Ausgelesen. Bitte kurz prüfen.";
   } });
+  if (shot) usePhoto(shot.file, shot.id);
 }
 const span = (a, b) => { const m = Math.round((new Date(b) - new Date(a)) / 60000), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24; return [d && `${d} ${d === 1 ? "Tag" : "Tage"}`, h && `${h} ${h === 1 ? "Stunde" : "Stunden"}`, !d && `${m % 60} ${m % 60 === 1 ? "Minute" : "Minuten"}`].filter(Boolean).join(" "); };
 let URLS = [];

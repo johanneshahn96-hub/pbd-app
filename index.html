@@ -35,6 +35,7 @@
 
   <section id="tab-journal" class="tab" hidden>
     <button id="newTrade" class="primary big">+ Neuer Trade</button>
+    <div id="inbox"></div>
     <div id="open"></div>
     <div id="closed"></div>
   </section>
@@ -44,6 +45,13 @@
   <section id="tab-more" class="tab" hidden>
     <h2>Zugang</h2>
     <p id="who" class="muted small"></p>
+    <details class="box"><summary>Kurzbefehl „Ans Journal“</summary>
+      <p class="muted small">Schickt einen Screenshot aus dem Teilen-Menü direkt hierher. Der Code kann nur Bilder ablegen, nichts lesen.</p>
+      <label class="field"><span>Adresse</span><input id="keyUrl" readonly></label><button type="button" data-copy="keyUrl">Adresse kopieren</button>
+      <div id="keyBox" hidden><label class="field"><span>Code (wird nur jetzt angezeigt)</span><input id="keyOut" readonly></label><button type="button" data-copy="keyOut">Code kopieren</button></div>
+      <button type="button" id="keyNew" class="primary">Code erzeugen</button>
+      <p id="keyMsg" class="small" role="status"></p>
+    </details>
     <details class="box"><summary>Passwort ändern</summary>
       <form id="pwForm">
         <input id="pwOld" type="password" autocomplete="current-password" placeholder="Altes Passwort" aria-label="Altes Passwort">
