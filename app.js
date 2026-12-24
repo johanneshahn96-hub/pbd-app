@@ -183,7 +183,7 @@ opt("#paste").onclick = async () => {
   } catch (e) { msg.textContent = e.name === "NotAllowedError" ? "Nicht eingefügt. Tippe noch einmal und bestätige das kleine Feld „Einfügen“." : none; }
 };
 // Fertiger Text für „Kurzbefehl beschreiben“ (iOS 27): Das iPhone baut daraus den Kurzbefehl, auch der Code steht schon drin
-const shortcutText = (key) => `Nimm ein Bildschirmfoto auf. Rufe dann Inhalte von der URL ${API}/inbox ab, mit Methode POST, einem Header namens x-pbd-upload mit dem Wert ${key} und dem Bildschirmfoto als Datei im Haupttext. Zeige danach die Antwort als Mitteilung an.`;
+const shortcutText = (key) => `Empfange Bilder aus dem Share-Sheet. Rufe dann Inhalte von der URL ${API}/inbox ab, mit Methode POST, einem Header namens x-pbd-upload mit dem Wert ${key} und der Kurzbefehleingabe als Datei im Haupttext. Zeige danach die Antwort als Mitteilung an.`;
 opt("#keyNew").onclick = async () => {
   if (!confirm("Neuen Text erzeugen? Ein bereits eingerichteter Kurzbefehl funktioniert danach nicht mehr.")) return;
   $("#keyMsg").textContent = "";
