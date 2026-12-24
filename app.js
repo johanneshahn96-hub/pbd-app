@@ -1,19 +1,25 @@
 "use strict";
-// Trading-Journal: Trade mit Screenshot und Grund anlegen, danach Ergebnis und Fehler antippen. Mehr nicht.
+// Trading-Journal: Trade mit Screenshot und Grund anlegen, danach Ergebnis und Fehler antippen. Kurse und Zeiten liest ocr.js aus den Bildern.
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const LS = { key: "pbd_key", user: "pbd_user", state: "journal_state" };
+const LS = { key: "pbd_key", user: "pbd_user", state: "journal_state", imgs: "journal_imgs" };
 const API = "https://yeksfznkywqxqvhirenw.supabase.co/functions/v1/pbd-api"; // Supabase Edge Function
 // Auswahlknöpfe: hier ändern, wenn andere Begriffe gewünscht sind
-const MARKETS = ["S&P 500", "Nasdaq", "Dow", "Gold", "Andere"];
-const REASONS = ["Ausbruch", "Rücksetzer im Trend", "Umkehr", "Nachricht", "Bauchgefühl"];
+const MARKETS = ["Aktie", "DAX", "S&P 500", "Nasdaq", "Dow", "Gold", "Andere"];
+const REASONS = ["Ausbruch", "Rücksetzer im Trend", "Umkehr", "Sonstiges"];
 const NO_ERROR = "Kein Fehler";
-const ERRORS = [NO_ERROR, "Kein Plan", "Stop-Loss verschoben", "Zu früh raus", "Zu spät raus", "Aus Ärger", "Zu groß"];
+const ERRORS = [NO_ERROR, "Kein Plan", "Stop-Loss verschoben", "Zu früh raus", "Zu spät raus", "Aus Ärger"];
+const RESULTS = ["Gewinn", "Verlust", "Break Even"];
+const EVEN_EUR = 2;   // bis zu diesem Betrag schlägt die App nach dem Auslesen „Break Even“ vor
 const REVIEW_EVERY = 20;
 
 let KEY = localStorage.getItem(LS.key) || "";
 let TRADES = [];
 try { TRADES = JSON.parse(localStorage.getItem(LS.state) || "[]"); } catch { /* leer */ }
+
+let IMGS = {};   // welche Bilder es gibt: { Trade: { einstieg: Stand, ende: Stand } }
+try { IMGS = JSON.parse(localStorage.getItem(LS.imgs) || "{}"); } catch { /* leer */ }
+const keep = () => { localStorage.setItem(LS.state, JSON.stringify(TRADES)); localStorage.setItem(LS.imgs, JSON.stringify(IMGS)); };
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const euro = (v) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toLocaleString("de-DE", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 })} €`;
@@ -26,6 +32,19 @@ function parseNum(v) {
   return /^\d+(\.\d+)?$/.test(s) ? Number(s) : null;
 }
 const isOpen = (t) => !t.close_time;
+// start_at und end_at sind die echten Handelszeiten aus XTB, open_time und close_time die Zeitpunkte der Eingabe
+const from = (t) => t.start_at || t.open_time, to = (t) => t.end_at || t.close_time;
+const result = (t) => t.result || (t.profit_eur > 0 ? "Gewinn" : t.profit_eur < 0 ? "Verlust" : "Break Even");
+const resCls = (t) => ({ Gewinn: "pos", Verlust: "neg" }[result(t)] || "even");
+const price = (v) => v.toLocaleString("de-DE", { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 5 });
+const fullTime = (iso) => new Date(iso).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) + " Uhr";
+// Chance-Risiko-Verhältnis aus Einstieg, anfänglichem Stop-Loss und Ziel
+function ratio(t) {
+  if (t.entry == null || t.stop == null || t.target == null) return null;
+  const s = t.direction === "long" ? 1 : -1, risk = (t.entry - t.stop) * s, chance = (t.target - t.entry) * s;
+  return risk > 0 && chance > 0 ? chance / risk : null;
+}
+const ratioText = (v) => `${v.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 2 })} zu 1`;
 
 // ---------- Server
 async function api(path, opts = {}) {
@@ -71,7 +90,7 @@ $("#pwForm").onsubmit = async (ev) => {
 };
 $("#logout").onclick = async () => {
   await post("logout", {}).catch(() => {});
-  setKey(""); TRADES = []; localStorage.removeItem(LS.state); showLogin();
+  setKey(""); TRADES = []; IMGS = {}; localStorage.removeItem(LS.state); localStorage.removeItem(LS.imgs); if (window.caches) await caches.delete(PICS).catch(() => {}); showLogin();
 };
 
 async function load() {
@@ -80,10 +99,31 @@ async function load() {
   if ($$(".tab").every((t) => t.hidden)) showTab("journal");
   render(); $("#info").textContent = "lädt …";
   try {
-    TRADES = (await api("state")).trades || [];
-    localStorage.setItem(LS.state, JSON.stringify(TRADES));
-    $("#info").textContent = ""; render();
+    const s = await api("state");
+    TRADES = s.trades || []; IMGS = {};
+    for (const i of s.images || []) (IMGS[i.trade_id] ||= {})[i.kind] = i.v;
+    keep(); $("#info").textContent = ""; render(); preload();
   } catch (e) { if (KEY) $("#info").textContent = "Keine Verbindung"; }
+}
+
+// ---------- Bilder: einmal laden, danach vom Gerät, damit sich Trades sofort öffnen
+const PICS = "pbd-bilder";
+const picKey = (id, kind) => `./bild/${encodeURIComponent(id)}/${kind}/${IMGS[id]?.[kind]}`;
+async function pictures(id) {   // liefert { einstieg: Blob, ende: Blob }
+  const kinds = Object.keys(IMGS[id] || {}), c = window.caches ? await caches.open(PICS).catch(() => null) : null, out = {};
+  for (const k of kinds) { const hit = c && await c.match(picKey(id, k)); if (hit) out[k] = await hit.blob(); }
+  if (kinds.every((k) => out[k])) return out;
+  for (const i of (await api(`images/${encodeURIComponent(id)}`)).images) {
+    out[i.kind] = await (await fetch(`data:image/jpeg;base64,${i.data}`)).blob();
+    if (c && IMGS[id]?.[i.kind]) await c.put(picKey(id, i.kind), new Response(out[i.kind])).catch(() => {});
+  }
+  return out;
+}
+let preloading = false;
+async function preload() {
+  if (preloading) return; preloading = true;
+  try { for (const t of [...TRADES].sort((a, b) => from(b).localeCompare(from(a))).slice(0, 30)) await pictures(t.id); } catch { /* beim Öffnen erneut */ }
+  preloading = false;
 }
 
 // ---------- Listen
@@ -93,16 +133,16 @@ function showTab(name) {
   window.scrollTo(0, 0);
 }
 $$("nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
-const head = (t) => `${t.direction === "long" ? "▲ Long" : "▼ Short"} ${esc(t.cfd)}`;
+const head = (t) => `<span class="dir">${t.direction === "long" ? "▲ Long" : "▼ Short"}</span> ${esc(t.cfd)}`;
 function card(t) {
   const o = isOpen(t);
   return `<div class="card ${t.direction}">
-    <button class="open" data-id="${esc(t.id)}"><span class="top"><b>${head(t)}</b>${o ? "" : `<b class="${cls(t.profit_eur)}">${euro(t.profit_eur)}</b>`}</span>
-    <span class="sub">${when(t.open_time)} · ${esc(t.reason)}${t.error ? ` · ${t.error === NO_ERROR ? "✓ kein Fehler" : `✗ ${esc(t.error)}`}` : ""}</span></button>
+    <button class="open" data-id="${esc(t.id)}"><span class="top"><b>${head(t)}</b>${o ? "" : `<b class="${resCls(t)}">${euro(t.profit_eur)}</b>`}</span>
+    <span class="sub">${when(from(t))} · ${esc(t.reason)}${o || result(t) !== "Break Even" ? "" : " · Break Even"}${t.error ? ` · ${t.error === NO_ERROR ? "✓ kein Fehler" : `✗ ${esc(t.error)}`}` : ""}</span></button>
     ${o ? `<button class="finish primary" data-id="${esc(t.id)}">Trade beenden</button>` : ""}</div>`;
 }
 function render() {
-  const s = [...TRADES].sort((a, b) => (b.open_time || "").localeCompare(a.open_time || ""));
+  const s = [...TRADES].sort((a, b) => from(b).localeCompare(from(a)));
   const o = s.filter(isOpen), c = s.filter((t) => !isOpen(t));
   $("#open").innerHTML = o.length ? `<h3>Offen</h3>${o.map(card).join("")}` : "";
   $("#closed").innerHTML = c.length ? `<h3>Beendet</h3>${c.map(card).join("")}` : o.length ? "" : `<p class="muted empty">Noch keine Trades. Beim Einstieg: Screenshot vom Chart machen und oben eintragen.</p>`;
@@ -118,24 +158,31 @@ function slot(iso) {
   const d = new Date(iso), h = d.getHours() + d.getMinutes() / 60;
   return h < 9 ? "vor 9 Uhr" : h < 12 ? "9 bis 12 Uhr" : h < 15.5 ? "12 bis 15:30 Uhr" : h < 18 ? "15:30 bis 18 Uhr" : "ab 18 Uhr";
 }
+// Break Even zählt weder als Gewinner noch als Verlierer: Quote = Gewinner / (Gewinner + Verlierer)
+const quote = (c) => { const w = c.filter((t) => result(t) === "Gewinn").length, l = c.filter((t) => result(t) === "Verlust").length; return w + l ? `${Math.round(100 * w / (w + l))} %` : "–"; };
+const total = (c) => c.reduce((a, t) => a + t.profit_eur, 0);
 function group(c, title, key) {
   const m = new Map();
-  for (const t of c) { const k = key(t) || "ohne Angabe"; m.set(k, [...(m.get(k) || []), t.profit_eur]); }
-  const rows = [...m].map(([k, v]) => ({ k, n: v.length, s: v.reduce((a, b) => a + b, 0), w: v.filter((x) => x > 0).length })).sort((a, b) => a.s - b.s);
+  for (const t of c) { const k = key(t) || "ohne Angabe"; m.set(k, [...(m.get(k) || []), t]); }
+  const rows = [...m].map(([k, v]) => ({ k, v, s: total(v) })).sort((a, b) => a.s - b.s);
   return `<h3>${title}</h3><table><tr><th></th><th>Trades</th><th>Gewinner</th><th>Summe</th></tr>${rows.map((r) =>
-    `<tr><td>${esc(r.k)}</td><td>${r.n}</td><td>${Math.round(100 * r.w / r.n)} %</td><td class="${cls(r.s)}">${euro(r.s)}</td></tr>`).join("")}</table>`;
+    `<tr><td>${esc(r.k)}</td><td>${r.v.length}</td><td>${quote(r.v)}</td><td class="${cls(r.s)}">${euro(r.s)}</td></tr>`).join("")}</table>`;
 }
 function renderStats(c) {
   if (!c.length) { $("#stats").innerHTML = `<p class="muted empty">Die Auswertung erscheint nach dem ersten beendeten Trade.</p>`; return; }
-  const p = c.map((t) => t.profit_eur), sum = p.reduce((a, b) => a + b, 0), win = p.filter((x) => x > 0), los = p.filter((x) => x < 0);
-  const avg = (a) => (a.length ? euro(a.reduce((x, y) => x + y, 0) / a.length) : "–");
+  const [win, los, even] = RESULTS.map((x) => c.filter((t) => result(t) === x)), sum = total(c);
+  const avg = (a) => (a.length ? euro(total(a) / a.length) : "–"), rr = c.map(ratio).filter((v) => v != null);
   const clean = c.filter((t) => t.error === NO_ERROR).length, rest = c.length % REVIEW_EVERY;
-  $("#stats").innerHTML = `<div class="stats">
-    <div><b class="${cls(sum)}">${euro(sum)}</b><span>Summe</span></div><div><b>${c.length}</b><span>Trades</span></div>
-    <div><b>${Math.round(100 * win.length / c.length)} %</b><span>Gewinner</span></div><div><b class="pos">${avg(win)}</b><span>Gewinn im Schnitt</span></div>
-    <div><b class="neg">${avg(los)}</b><span>Verlust im Schnitt</span></div><div><b>${Math.round(100 * clean / c.length)} %</b><span>ohne Fehler</span></div></div>
+  const part = (a, k, one, many) => `<div class="${k}" style="flex:${a.length}"${a.length ? "" : " hidden"}></div>|<span class="${k}">${a.length} ${a.length === 1 ? one : many}</span>`;
+  const duel = [part(win, "pos", "Gewinner", "Gewinner"), part(even, "even", "Break Even", "Break Even"), part(los, "neg", "Verlierer", "Verlierer")].map((x) => x.split("|"));
+  $("#stats").innerHTML = `<p class="sum ${cls(sum)}">${euro(sum)}</p><p class="muted small">Summe aus ${c.length} ${c.length === 1 ? "beendetem Trade" : "beendeten Trades"}</p>
+    <div class="duel" aria-hidden="true">${duel.map((x) => x[0]).join("")}</div><div class="duelText">${duel.map((x) => x[1]).join("")}</div>
+    <div class="stats"><div><b>${quote(c)}</b><span>Gewinner ohne Break Even</span></div>
+    <div><b>${rr.length ? ratioText(rr.reduce((x, y) => x + y, 0) / rr.length) : "–"}</b><span>Chance-Risiko-Verhältnis im Schnitt</span></div>
+    <div><b class="pos">${avg(win)}</b><span>Gewinn im Schnitt</span></div><div><b class="neg">${avg(los)}</b><span>Verlust im Schnitt</span></div>
+    <div><b>${Math.round(100 * clean / c.length)} %</b><span>ohne Fehler</span></div><div><b>${even.length}</b><span>Break Even</span></div></div>
     <p class="muted small">${rest === 0 ? `${c.length} Trades erreicht: Zeit für eine Auswertung mit Claude.` : `Noch ${REVIEW_EVERY - rest} Trades bis zur nächsten Auswertung mit Claude. Einzelne Zeilen mit wenigen Trades sagen noch nichts aus.`}</p>
-    ${group(c, "Fehler", (t) => t.error)}${group(c, "Einstiegsgrund", (t) => t.reason)}${group(c, "Markt", (t) => t.cfd)}${group(c, "Uhrzeit des Einstiegs", (t) => slot(t.open_time))}`;
+    ${group(c, "Fehler", (t) => t.error)}${group(c, "Einstiegsgrund", (t) => t.reason)}${group(c, "Markt", (t) => t.cfd)}${group(c, "Uhrzeit des Einstiegs", (t) => slot(from(t)))}`;
 }
 
 // ---------- Formulare
@@ -143,11 +190,36 @@ const chips = (name, list, val) => `<fieldset class="chips">${list.map((x) =>
   `<label><input type="radio" name="${name}" value="${esc(x)}" ${x === val ? "checked" : ""}><span>${esc(x)}</span></label>`).join("")}</fieldset>`;
 const photo = (label) => `<label class="photo"><input type="file" name="img" accept="image/*"><img alt="" hidden><span>${label}</span></label>`;
 const buttons = (save) => `<p class="err" id="formErr" role="alert"></p><div class="row"><button type="button" id="cancel">Abbrechen</button><button type="submit" class="primary">${save}</button></div>`;
-let IMG = null, onSave = null;
-function openForm(html, save) {
-  IMG = null; onSave = save;
+const bar = (title) => `<div class="bar"><button type="button" id="back" aria-label="Zurück"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5m6-7-7 7 7 7"/></svg></button><h2>${title}</h2></div>`;
+const field = (name, label, v, type) => `<label class="field"><span>${label}</span><input name="${name}" ${type === "time" ? 'type="datetime-local"' : 'inputmode="decimal" autocomplete="off"'} value="${esc(v)}"></label>`;
+const num = (v) => (v == null ? "" : String(v).replace(".", ","));
+const local = (iso) => { if (!iso) return ""; const d = new Date(iso); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+const comment = (t) => `<h3>Kommentar</h3><textarea name="notes" rows="3" maxlength="2000" placeholder="Freiwillig: Was ist dir aufgefallen?" aria-label="Kommentar">${esc(t?.notes)}</textarea>`;
+// Zahlenfelder lesen: leer = keine Angabe, sonst muss es eine Zahl sein
+function numbers(f, names) {
+  const o = {};
+  for (const [k, label] of Object.entries(names)) {
+    const raw = String(f.get(k) ?? "").trim(); o[k] = raw ? parseNum(raw) : undefined;
+    if (o[k] === null) throw new Error(`${label}: bitte als Zahl eingeben, zum Beispiel 647,99.`);
+  }
+  return o;
+}
+const setField = (name, v) => { const e = $(`#form [name=${name}]`); if (e && v != null && v !== "") e.value = v; };
+const pick = (name, v) => { const e = $$(`#form [name=${name}]`).find((x) => x.value === v); if (e) { e.checked = true; e.dispatchEvent(new Event("change")); } };
+// Name aus dem Bild einem Markt zuordnen
+function market(name) {
+  const n = name.trim(), u = n.toUpperCase().replace(/O(?=[O\d]|$)/g, "0");
+  const known = [[/^US\s?100|^NASDAQ/, "Nasdaq"], [/^US\s?500|^S&P/, "S&P 500"], [/^US\s?30|^D[O0]W/, "Dow"], [/^(DE|GER)\s?[34]0|^DAX/, "DAX"], [/^G[O0]LD|^XAU/, "Gold"]].find(([re]) => re.test(u));
+  if (known) return { cfd: known[1], other: "" };
+  return { cfd: /^[A-Z]{2,}\d|^(OIL|SILVER|NATGAS|VIX|BITCOIN|[A-Z]{6}$)/.test(n) ? "Andere" : "Aktie", other: n };
+}
+let IMG = null, onSave = null, onRead = null, READING = null;
+function openForm(html, save, read = null) {   // read = { kind, fill }: Bild auslesen und Felder ausfüllen
+  IMG = null; onSave = save; onRead = read; READING = null;
+  if (read) ocrWorker().catch(() => {});   // Texterkennung schon vorbereiten
   const f = $("#form"); f.innerHTML = html;
-  $("#cancel").onclick = () => $("#dlg").close();
+  $("#back").onclick = () => $("#dlg").close();
+  if ($("#cancel")) $("#cancel").onclick = () => $("#dlg").close();
   const inp = $(".photo input", f);
   if (inp) inp.onchange = async () => {
     const file = inp.files[0]; if (!file) return;
@@ -155,15 +227,26 @@ function openForm(html, save) {
     try {
       IMG = await shrink(file);
       const im = $(".photo img", f); im.src = IMG; im.hidden = false; $(".photo span", f).textContent = "Anderes Bild wählen";
+      if (onRead) readInto(file);
     } catch { IMG = null; $("#formErr").textContent = "Das Bild konnte nicht gelesen werden."; }
   };
   $("#dlg").showModal(); $("#dlg").scrollTop = 0;
 }
+function readInto(file) {
+  const out = $("#read"), { kind, fill } = onRead, job = (async () => {
+    out.className = "read busy"; out.textContent = "Bild wird ausgelesen …";
+    let msg;
+    try { const x = await readShot(file, kind); if (READING !== job) return; msg = fill(x); }
+    catch { msg = "Das Auslesen hat nicht geklappt. Bitte die Felder selbst ausfüllen."; }
+    if (READING === job && out.isConnected) { out.className = "read"; out.textContent = msg; }
+  })();
+  READING = job;
+}
 $("#form").onsubmit = async (ev) => {
   ev.preventDefault();
-  const b = $("#form button[type=submit]"), f = new FormData($("#form"));
+  const b = $("#form button[type=submit]");
   $("#formErr").textContent = ""; b.disabled = true; const txt = b.textContent; b.textContent = "Speichert …";
-  try { const next = await onSave(f); $("#dlg").close(); render(); if (next) next(); } catch (e) { if ($("#formErr")) $("#formErr").textContent = e.message === "Failed to fetch" || e.message === "Load failed" ? "Keine Verbindung. Bitte noch einmal speichern." : e.message; }
+  try { await READING; const next = await onSave(new FormData($("#form"))); $("#dlg").close(); render(); if (next) next(); } catch (e) { if ($("#formErr")) $("#formErr").textContent = e.message === "Failed to fetch" || e.message === "Load failed" ? "Keine Verbindung. Bitte noch einmal speichern." : e.message; }
   b.disabled = false; b.textContent = txt;
 };
 // Screenshot verkleinern (längste Seite 1600 Punkte), damit das Speichern schnell geht
@@ -178,69 +261,112 @@ async function shrink(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 async function store(t, kind) {
-  await post("trade", { trade: t, image: IMG ? { kind, data: IMG.split(",")[1] } : null });
+  const img = IMG, r = await post("trade", { trade: t, image: img ? { kind, data: img.split(",")[1] } : null });
   TRADES = [t, ...TRADES.filter((x) => x.id !== t.id)];
-  localStorage.setItem(LS.state, JSON.stringify(TRADES));
+  if (img) {
+    (IMGS[t.id] ||= {})[kind] = r.v;
+    if (window.caches) await caches.open(PICS).then(async (c) => c.put(picKey(t.id, kind), new Response(await (await fetch(img)).blob()))).catch(() => {});
+  }
+  keep();
 }
+const PRICES = { entry: "Einstieg", stop: "Stop-Loss", target: "Ziel" };
+const readBox = `<p id="read" class="read" role="status"></p>`;
 $("#newTrade").onclick = () => {
   const start = new Date().toISOString(), id = `t-${Date.now()}`;
-  openForm(`<h2>Neuer Trade</h2>${photo("Screenshot vom Chart wählen")}
-    <h3>Markt</h3>${chips("cfd", MARKETS)}<input name="other" placeholder="Welcher Markt?" aria-label="Welcher Markt?" maxlength="40" hidden>
+  openForm(`${bar("Neuer Trade")}${photo("Screenshot vom Chart wählen")}${readBox}
+    <h3>Markt</h3>${chips("cfd", MARKETS)}<label class="field" id="otherBox" hidden><span>Name</span><input name="other" placeholder="Wird aus dem Bild gelesen" maxlength="40" autocomplete="off"></label>
     <h3>Richtung</h3>${chips("direction", ["Long", "Short"])}
-    <h3>Warum steigst du ein?</h3>${chips("reason", REASONS)}
-    <input name="notes" placeholder="Ein Satz dazu (freiwillig)" aria-label="Ein Satz dazu" maxlength="500">${buttons("Speichern")}`, async (f) => {
-    const cfd = f.get("cfd") === "Andere" ? String(f.get("other")).trim() : f.get("cfd");
-    if (!cfd) throw new Error("Bitte den Markt wählen.");
+    <h3>Kurse</h3><div class="grid three">${Object.entries(PRICES).map(([k, l]) => field(k, l, "")).join("")}</div>
+    <h3>Warum steigst du ein?</h3>${chips("reason", REASONS)}${comment()}${buttons("Speichern")}`, async (f) => {
+    const own = ["Aktie", "Andere"].includes(f.get("cfd")), cfd = own ? String(f.get("other")).trim() : f.get("cfd");
+    if (!cfd) throw new Error(own ? "Bitte den Namen eintragen." : "Bitte den Markt wählen.");
     if (!f.get("direction")) throw new Error("Bitte Long oder Short wählen.");
     if (!f.get("reason")) throw new Error("Bitte einen Grund wählen.");
     if (!IMG) throw new Error("Bitte den Screenshot vom Chart wählen.");
-    await store({ id, cfd, direction: f.get("direction").toLowerCase(), reason: f.get("reason"), notes: String(f.get("notes")).trim(), open_time: start }, "einstieg");
-  });
-  $$("#form [name=cfd]").forEach((r) => (r.onchange = () => { $("#form [name=other]").hidden = r.value !== "Andere"; }));
+    await store({ id, cfd, direction: f.get("direction").toLowerCase(), reason: f.get("reason"), notes: String(f.get("notes")).trim(), open_time: start, ...numbers(f, PRICES) }, "einstieg");
+  }, { kind: "einstieg", fill: (x) => {
+    if (x.name) { const m = market(x.name); pick("cfd", m.cfd); $("#form [name=other]").value = m.other; }
+    if (x.direction) pick("direction", x.direction === "long" ? "Long" : "Short");
+    for (const k in PRICES) $(`#form [name=${k}]`).value = num(x[k]);
+    const miss = [!x.name && "Markt", ...Object.entries(PRICES).map(([k, l]) => x[k] == null && l)].filter(Boolean);
+    return miss.length ? `Nicht erkannt: ${miss.join(", ")}. Bitte ergänzen, falls bekannt.` : "Ausgelesen. Bitte kurz prüfen.";
+  } });
+  $$("#form [name=cfd]").forEach((r) => (r.onchange = () => { $("#otherBox").hidden = !["Aktie", "Andere"].includes(r.value); }));
 };
 function openFinish(t) {
   const v = t.profit_eur;
-  openForm(`<h2>Trade beenden</h2><p class="muted">${head(t)} · ${when(t.open_time)}</p>
-    ${photo("XTB-Übersicht vom Ende wählen")}
-    <h3>Ergebnis</h3>${chips("sign", ["Gewinn", "Verlust"], v == null ? "" : v < 0 ? "Verlust" : "Gewinn")}
-    <input name="amount" inputmode="decimal" placeholder="„Gewinn/Verlust“ aus XTB in Euro" aria-label="Gewinn oder Verlust aus XTB in Euro" value="${v == null ? "" : String(Math.abs(v)).replace(".", ",")}">
-    <h3>Was lief falsch?</h3>${chips("error", ERRORS, t.error)}
-    ${buttons("Speichern")}`, async (f) => {
-    const a = parseNum(f.get("amount"));
-    if (!f.get("sign")) throw new Error("Bitte Gewinn oder Verlust wählen.");
-    if (a == null) throw new Error("Bitte den Betrag als Zahl eingeben, zum Beispiel 42,50.");
+  openForm(`${bar(t.close_time ? "Ergebnis ändern" : "Trade beenden")}<p class="lead ${t.direction}"><span>${head(t)}</span></p>
+    ${photo(IMGS[t.id]?.ende ? "Neue XTB-Übersicht wählen" : "XTB-Übersicht vom Ende wählen")}${readBox}
+    <h3>Ergebnis</h3>${chips("result", RESULTS, v == null ? "" : result(t))}
+    ${field("amount", "„Gewinn/Verlust“ aus XTB in Euro", v == null ? "" : num(result(t) === "Break Even" ? v : Math.abs(v)))}
+    <h3>Zeiten und Kurse</h3><div class="grid">${field("start_at", "Von", local(from(t)), "time")}${field("end_at", "Bis", local(to(t) || new Date().toISOString()), "time")}
+    ${field("entry", "Einstieg", num(t.entry))}${field("exit", "Ausstieg", num(t.exit))}${field("stop", "Stop-Loss am Anfang", num(t.stop))}${field("stop_end", "Stop-Loss am Ende", num(t.stop_end))}${field("target", "Ziel", num(t.target))}</div>
+    <h3>Was lief falsch?</h3>${chips("error", ERRORS, t.error)}${comment(t)}${buttons("Speichern")}`, async (f) => {
+    const res = f.get("result"), raw = String(f.get("amount")).trim().replace(/[−–]/g, "-"), a = raw ? parseNum(raw.replace(/^[+-]/, "")) : null;
+    if (!res) throw new Error("Bitte Gewinn, Verlust oder Break Even wählen.");
+    if (a == null && (raw || res !== "Break Even")) throw new Error("Bitte den Betrag als Zahl eingeben, zum Beispiel 42,50.");
     if (!f.get("error")) throw new Error("Bitte einen Fehler oder „Kein Fehler“ wählen.");
-    const done = { ...t, profit_eur: f.get("sign") === "Verlust" && a ? -a : a, error: f.get("error"), close_time: t.close_time || new Date().toISOString() };
+    const minus = res === "Verlust" || (res === "Break Even" && raw.startsWith("-"));
+    const time = (k) => (f.get(k) ? new Date(f.get(k)).toISOString() : undefined);
+    if (time("start_at") && time("end_at") && time("end_at") < time("start_at")) throw new Error("„Bis“ liegt vor „Von“. Bitte die Zeiten prüfen.");
+    const done = { ...t, result: res, profit_eur: a ? (minus ? -a : a) : 0, error: f.get("error"), notes: String(f.get("notes")).trim(), close_time: t.close_time || new Date().toISOString(),
+      start_at: time("start_at"), end_at: time("end_at"), ...numbers(f, { ...PRICES, exit: "Ausstieg", stop_end: "Stop-Loss am Ende" }) };
     await store(done, "ende");
-    return () => openDetail(done);   // danach alle Bilder zeigen
-  });
+    return () => openDetail(done);   // danach alles auf einen Blick zeigen
+  }, { kind: "ende", fill: (x) => {
+    if (x.profit != null) {
+      const r = Math.abs(x.profit) <= EVEN_EUR ? "Break Even" : x.profit > 0 ? "Gewinn" : "Verlust";
+      pick("result", r); setField("amount", num(r === "Break Even" ? x.profit : Math.abs(x.profit)));
+    }
+    setField("start_at", local(x.start_at)); setField("end_at", local(x.end_at));
+    setField("entry", num(x.entry)); setField("exit", num(x.exit)); setField("stop_end", num(x.stop));
+    if (t.target == null) setField("target", num(x.target));
+    const m = x.name && market(x.name), seen = m && (m.other || m.cfd);
+    if (seen && seen.toLowerCase() !== t.cfd.toLowerCase()) return `Achtung: Das Bild zeigt ${seen}, der Trade ist ${t.cfd}. Ist es das richtige Bild?`;
+    const miss = [["profit", "Betrag"], ["entry", "Einstieg"], ["exit", "Ausstieg"], ["start_at", "Von"], ["end_at", "Bis"]].filter(([k]) => x[k] == null).map(([, l]) => l);
+    return miss.length ? `Nicht erkannt: ${miss.join(", ")}. Bitte selbst eintragen.` : "Ausgelesen. Bitte kurz prüfen.";
+  } });
 }
+const span = (a, b) => { const m = Math.round((new Date(b) - new Date(a)) / 60000), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24; return [d && `${d} ${d === 1 ? "Tag" : "Tage"}`, h && `${h} ${h === 1 ? "Stunde" : "Stunden"}`, !d && `${m % 60} ${m % 60 === 1 ? "Minute" : "Minuten"}`].filter(Boolean).join(" "); };
+let URLS = [];
 async function openDetail(t) {
-  openForm(`<h2>${head(t)}</h2><p class="muted">${when(t.open_time)}${t.close_time ? ` bis ${when(t.close_time)}` : " · offen"}</p>
-    <p>${t.close_time ? `<b class="${cls(t.profit_eur)}">${euro(t.profit_eur)}</b> · ${esc(t.error)}<br>` : ""}Grund: ${esc(t.reason)}${t.notes ? `<br>${esc(t.notes)}` : ""}</p>
-    <div id="imgs"><p class="muted">Bilder laden …</p></div>
-    <div class="row"><button type="button" id="cancel">Schließen</button><button type="button" id="edit">${t.close_time ? "Ergebnis ändern" : "Trade beenden"}</button><button type="button" id="del" class="danger">Löschen</button></div>`, null);
+  const rr = ratio(t), have = IMGS[t.id] || {}, row = (l, v, k = "") => (v == null || v === "" ? "" : `<div><dt>${l}</dt><dd class="${k}">${v}</dd></div>`), p = (v) => (v == null ? null : price(v));
+  const thumb = (kind, l) => (have[kind] ? `<button type="button" class="thumb" data-kind="${kind}" aria-label="Bild ${l} vergrößern"><img alt=""><span>${l}</span></button>` : "");
+  openForm(`${bar("Trade")}<p class="lead ${t.direction}"><span>${head(t)}</span>${t.close_time ? `<b class="${resCls(t)}">${euro(t.profit_eur)}</b>` : `<b class="even">läuft</b>`}</p>
+    <div class="thumbs">${thumb("einstieg", "Start")}${thumb("ende", "Ende")}</div><p class="err" id="imgErr" role="alert"></p>
+    <dl>${row("Von", fullTime(from(t)))}${row("Bis", t.close_time ? fullTime(to(t)) : "läuft noch")}${row("Dauer", t.close_time ? span(from(t), to(t)) : null)}
+    ${row("Einstieg", p(t.entry) ?? "nicht erfasst")}${row("Ausstieg", p(t.exit))}${row("Stop-Loss", p(t.stop) ?? "nicht erfasst")}${row("Stop-Loss am Ende", t.stop_end != null && t.stop_end !== t.stop ? p(t.stop_end) : null)}${row("Ziel", p(t.target) ?? "nicht erfasst")}
+    ${row("Chance-Risiko-Verhältnis", rr == null ? "nicht berechenbar" : ratioText(rr))}${row("Ergebnis", t.close_time ? result(t) : null, t.close_time ? resCls(t) : "")}${row("Einstiegsgrund", esc(t.reason))}${row("Was lief falsch", esc(t.error))}</dl>
+    ${t.notes ? `<h3>Kommentar</h3><p class="note">${esc(t.notes)}</p>` : ""}
+    ${have.einstieg ? "" : photo("Chart vom Start ergänzen")}
+    <div class="row"><button type="button" id="edit" class="primary">${t.close_time ? "Ergebnis ändern" : "Trade beenden"}</button><button type="button" id="del" class="danger">Löschen</button></div>`, null);
   $("#edit").onclick = () => { $("#dlg").close(); openFinish(t); };
   $("#del").onclick = async () => {
     if (!confirm("Diesen Trade mit Bildern endgültig löschen?")) return;
     try { await api(`trades/${encodeURIComponent(t.id)}`, { method: "DELETE" }); } catch (e) { alert(e.message); return; }
-    TRADES = TRADES.filter((x) => x.id !== t.id); localStorage.setItem(LS.state, JSON.stringify(TRADES)); $("#dlg").close(); render();
+    TRADES = TRADES.filter((x) => x.id !== t.id); delete IMGS[t.id]; keep(); $("#dlg").close(); render();
   };
-  const box = $("#imgs");
+  const add = $(".photo input", $("#form")), err = $("#imgErr");
+  if (add) add.onchange = async () => {   // Startbild fehlt (zum Beispiel nachgetragener Trade)
+    const file = add.files[0], txt = $(".photo span", $("#form")); if (!file) return;
+    err.textContent = ""; txt.textContent = "Speichert …";
+    try { IMG = await shrink(file); await store(t, "einstieg"); $("#dlg").close(); render(); openDetail(t); }
+    catch { txt.textContent = "Chart vom Start ergänzen"; add.value = ""; err.textContent = "Das Bild konnte nicht gespeichert werden. Bitte noch einmal versuchen."; }
+  };
+  URLS.forEach((u) => URL.revokeObjectURL(u)); URLS = [];
+  const box = $(".thumbs"); if (!box.children.length) return;
   try {
-    const { images } = await api(`images/${encodeURIComponent(t.id)}`);
-    box.innerHTML = images.map((i) => `<h3>${i.kind === "ende" ? "Ende" : "Einstieg"}</h3><img alt="Chart beim ${i.kind === "ende" ? "Ende" : "Einstieg"}" src="data:image/jpeg;base64,${esc(i.data)}">`).join("");
-    if (images.some((i) => i.kind === "einstieg")) return;
-    // Startbild fehlt (zum Beispiel nachgetragener Trade): hier ergänzen
-    box.insertAdjacentHTML("afterbegin", `<h3>Einstieg</h3>${photo("Chart vom Start ergänzen")}<p class="err" role="alert"></p>`);
-    $(".photo input", box).onchange = async (ev) => {
-      const file = ev.target.files[0], txt = $(".photo span", box), err = $(".err", box); if (!file) return;
-      err.textContent = ""; txt.textContent = "Speichert …";
-      try { IMG = await shrink(file); await store(t, "einstieg"); $("#dlg").close(); render(); openDetail(t); }
-      catch { txt.textContent = "Chart vom Start ergänzen"; ev.target.value = ""; err.textContent = "Das Bild konnte nicht gespeichert werden. Bitte noch einmal versuchen."; }
-    };
-  } catch { box.innerHTML = `<p class="err">Bilder konnten nicht geladen werden.</p>`; }
+    const pics = await pictures(t.id); if (!box.isConnected) return;
+    $$(".thumb", box).forEach((b) => {
+      if (!pics[b.dataset.kind]) return b.remove();
+      const u = URL.createObjectURL(pics[b.dataset.kind]); URLS.push(u);
+      $("img", b).src = u; b.classList.add("ready");
+      b.onclick = () => { const v = $("#view"); v.classList.remove("zoom"); $("img", v).src = u; v.showModal(); };
+    });
+  } catch { if (err.isConnected) err.textContent = "Bilder konnten nicht geladen werden."; }
 }
+$("#viewClose").onclick = () => $("#view").close();
+$("#view img").onclick = () => $("#view").classList.toggle("zoom");
 
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
 document.addEventListener("visibilitychange", () => { if (!document.hidden && KEY && !$("#dlg").open) load(); });
