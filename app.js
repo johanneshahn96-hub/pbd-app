@@ -44,6 +44,17 @@ function ratio(t) {
   const s = t.direction === "long" ? 1 : -1, risk = (t.entry - t.stop) * s, chance = (t.target - t.entry) * s;
   return risk > 0 && chance > 0 ? chance / risk : null;
 }
+// Euro am Ziel oder am anfänglichen Stop-Loss: aus dem Startbild, sonst bei beendeten Trades aus dem Ergebnis hochgerechnet
+function euroAt(t, k) {
+  if (t[`${k}_eur`] != null) return euro(t[`${k}_eur`]);
+  const move = t.exit - t.entry, v = t.profit_eur / move * (t[k] - t.entry);
+  return t[k] != null && t.profit_eur && Math.sign(t.profit_eur) === Math.sign(move) * (t.direction === "long" ? 1 : -1) && isFinite(v) ? `etwa ${euro(Math.round(v))}` : null;
+}
+// Die drei wichtigsten Zahlen vor dem Einstieg
+function plan(t) {
+  const rr = ratio(t), box = (l, v, k = "") => `<span><small>${l}</small><b class="${v == null ? "none" : k}">${v ?? "–"}</b></span>`;
+  return `<span class="plan">${box("Gewinn am Ziel", euroAt(t, "target"), "pos")}${box("Verlust am Stop-Loss", euroAt(t, "stop"), "neg")}${box("Chance zu Risiko", rr == null ? null : ratioText(rr))}</span>`;
+}
 const ratioText = (v) => `${v.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 2 })} zu 1`;
 
 // ---------- Server
@@ -138,8 +149,9 @@ function card(t) {
   const o = isOpen(t);
   return `<div class="card ${t.direction}">
     <button class="open" data-id="${esc(t.id)}"><span class="top"><b>${head(t)}</b>${o ? "" : `<b class="${resCls(t)}">${euro(t.profit_eur)}</b>`}</span>
-    <span class="sub">${when(from(t))} · ${esc(t.reason)}${o || result(t) !== "Break Even" ? "" : " · Break Even"}${t.error ? ` · ${t.error === NO_ERROR ? "✓ kein Fehler" : `✗ ${esc(t.error)}`}` : ""}</span></button>
-    ${o ? `<button class="finish primary" data-id="${esc(t.id)}">Trade beenden</button>` : ""}</div>`;
+    ${plan(t)}<span class="why"><b>${esc(t.reason)}</b>${t.notes ? ` · ${esc(t.notes)}` : ""}</span>
+    <span class="sub">${when(from(t))}${o || result(t) !== "Break Even" ? "" : " · Break Even"}${t.error ? ` · ${t.error === NO_ERROR ? "kein Fehler" : esc(t.error)}` : ""}</span></button>
+    ${o ? `<button class="finish" data-id="${esc(t.id)}">Trade beenden</button>` : ""}</div>`;
 }
 function render() {
   const s = [...TRADES].sort((a, b) => from(b).localeCompare(from(a)));
@@ -270,25 +282,29 @@ async function store(t, kind) {
   keep();
 }
 const PRICES = { entry: "Einstieg", stop: "Stop-Loss", target: "Ziel" };
+const EUROS = { target_eur: "Gewinn am Ziel in Euro", stop_eur: "Verlust am Stop-Loss in Euro" };
+const euroFields = (t) => Object.entries(EUROS).map(([k, l]) => field(k, l, t[k] == null ? "" : num(Math.abs(t[k])))).join("");
+function euros(f) { const o = numbers(f, EUROS); if (o.stop_eur) o.stop_eur = -o.stop_eur; return o; }   // Verlust wird negativ gespeichert
 const readBox = `<p id="read" class="read" role="status"></p>`;
 $("#newTrade").onclick = () => {
   const start = new Date().toISOString(), id = `t-${Date.now()}`;
   openForm(`${bar("Neuer Trade")}${photo("Screenshot vom Chart wählen")}${readBox}
     <h3>Markt</h3>${chips("cfd", MARKETS)}<label class="field" id="otherBox" hidden><span>Name</span><input name="other" placeholder="Wird aus dem Bild gelesen" maxlength="40" autocomplete="off"></label>
     <h3>Richtung</h3>${chips("direction", ["Long", "Short"])}
-    <h3>Kurse</h3><div class="grid three">${Object.entries(PRICES).map(([k, l]) => field(k, l, "")).join("")}</div>
+    <h3>Kurse</h3><div class="grid three">${Object.entries(PRICES).map(([k, l]) => field(k, l, "")).join("")}</div><div class="grid">${euroFields({})}</div>
     <h3>Warum steigst du ein?</h3>${chips("reason", REASONS)}${comment()}${buttons("Speichern")}`, async (f) => {
     const own = ["Aktie", "Andere"].includes(f.get("cfd")), cfd = own ? String(f.get("other")).trim() : f.get("cfd");
     if (!cfd) throw new Error(own ? "Bitte den Namen eintragen." : "Bitte den Markt wählen.");
     if (!f.get("direction")) throw new Error("Bitte Long oder Short wählen.");
     if (!f.get("reason")) throw new Error("Bitte einen Grund wählen.");
     if (!IMG) throw new Error("Bitte den Screenshot vom Chart wählen.");
-    await store({ id, cfd, direction: f.get("direction").toLowerCase(), reason: f.get("reason"), notes: String(f.get("notes")).trim(), open_time: start, ...numbers(f, PRICES) }, "einstieg");
+    await store({ id, cfd, direction: f.get("direction").toLowerCase(), reason: f.get("reason"), notes: String(f.get("notes")).trim(), open_time: start, ...numbers(f, PRICES), ...euros(f) }, "einstieg");
   }, { kind: "einstieg", fill: (x) => {
     if (x.name) { const m = market(x.name); pick("cfd", m.cfd); $("#form [name=other]").value = m.other; }
     if (x.direction) pick("direction", x.direction === "long" ? "Long" : "Short");
     for (const k in PRICES) $(`#form [name=${k}]`).value = num(x[k]);
-    const miss = [!x.name && "Markt", ...Object.entries(PRICES).map(([k, l]) => x[k] == null && l)].filter(Boolean);
+    for (const k in EUROS) $(`#form [name=${k}]`).value = x[k] == null ? "" : num(Math.abs(x[k]));
+    const miss = [!x.name && "Markt", ...Object.entries({ ...PRICES, ...EUROS }).map(([k, l]) => x[k] == null && l)].filter(Boolean);
     return miss.length ? `Nicht erkannt: ${miss.join(", ")}. Bitte ergänzen, falls bekannt.` : "Ausgelesen. Bitte kurz prüfen.";
   } });
   $$("#form [name=cfd]").forEach((r) => (r.onchange = () => { $("#otherBox").hidden = !["Aktie", "Andere"].includes(r.value); }));
@@ -300,7 +316,7 @@ function openFinish(t) {
     <h3>Ergebnis</h3>${chips("result", RESULTS, v == null ? "" : result(t))}
     ${field("amount", "„Gewinn/Verlust“ aus XTB in Euro", v == null ? "" : num(result(t) === "Break Even" ? v : Math.abs(v)))}
     <h3>Zeiten und Kurse</h3><div class="grid">${field("start_at", "Von", local(from(t)), "time")}${field("end_at", "Bis", local(to(t) || new Date().toISOString()), "time")}
-    ${field("entry", "Einstieg", num(t.entry))}${field("exit", "Ausstieg", num(t.exit))}${field("stop", "Stop-Loss am Anfang", num(t.stop))}${field("stop_end", "Stop-Loss am Ende", num(t.stop_end))}${field("target", "Ziel", num(t.target))}</div>
+    ${field("entry", "Einstieg", num(t.entry))}${field("exit", "Ausstieg", num(t.exit))}${field("stop", "Stop-Loss am Anfang", num(t.stop))}${field("stop_end", "Stop-Loss am Ende", num(t.stop_end))}${field("target", "Ziel", num(t.target))}<span></span>${euroFields(t)}</div>
     <h3>Was lief falsch?</h3>${chips("error", ERRORS, t.error)}${comment(t)}${buttons("Speichern")}`, async (f) => {
     const res = f.get("result"), raw = String(f.get("amount")).trim().replace(/[−–]/g, "-"), a = raw ? parseNum(raw.replace(/^[+-]/, "")) : null;
     if (!res) throw new Error("Bitte Gewinn, Verlust oder Break Even wählen.");
@@ -310,7 +326,7 @@ function openFinish(t) {
     const time = (k) => (f.get(k) ? new Date(f.get(k)).toISOString() : undefined);
     if (time("start_at") && time("end_at") && time("end_at") < time("start_at")) throw new Error("„Bis“ liegt vor „Von“. Bitte die Zeiten prüfen.");
     const done = { ...t, result: res, profit_eur: a ? (minus ? -a : a) : 0, error: f.get("error"), notes: String(f.get("notes")).trim(), close_time: t.close_time || new Date().toISOString(),
-      start_at: time("start_at"), end_at: time("end_at"), ...numbers(f, { ...PRICES, exit: "Ausstieg", stop_end: "Stop-Loss am Ende" }) };
+      start_at: time("start_at"), end_at: time("end_at"), ...numbers(f, { ...PRICES, exit: "Ausstieg", stop_end: "Stop-Loss am Ende" }), ...euros(f) };
     await store(done, "ende");
     return () => openDetail(done);   // danach alles auf einen Blick zeigen
   }, { kind: "ende", fill: (x) => {
@@ -330,14 +346,14 @@ function openFinish(t) {
 const span = (a, b) => { const m = Math.round((new Date(b) - new Date(a)) / 60000), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24; return [d && `${d} ${d === 1 ? "Tag" : "Tage"}`, h && `${h} ${h === 1 ? "Stunde" : "Stunden"}`, !d && `${m % 60} ${m % 60 === 1 ? "Minute" : "Minuten"}`].filter(Boolean).join(" "); };
 let URLS = [];
 async function openDetail(t) {
-  const rr = ratio(t), have = IMGS[t.id] || {}, row = (l, v, k = "") => (v == null || v === "" ? "" : `<div><dt>${l}</dt><dd class="${k}">${v}</dd></div>`), p = (v) => (v == null ? null : price(v));
+  const have = IMGS[t.id] || {}, row = (l, v, k = "") => (v == null || v === "" ? "" : `<div><dt>${l}</dt><dd class="${k}">${v}</dd></div>`), p = (v) => (v == null ? null : price(v));
   const thumb = (kind, l) => (have[kind] ? `<button type="button" class="thumb" data-kind="${kind}" aria-label="Bild ${l} vergrößern"><img alt=""><span>${l}</span></button>` : "");
-  openForm(`${bar("Trade")}<p class="lead ${t.direction}"><span>${head(t)}</span>${t.close_time ? `<b class="${resCls(t)}">${euro(t.profit_eur)}</b>` : `<b class="even">läuft</b>`}</p>
+  openForm(`${bar("Trade")}<p class="lead ${t.direction}"><span>${head(t)}</span></p>
+    <div class="main"><p class="res"><small>Ergebnis</small>${t.close_time ? `<b class="${resCls(t)}">${euro(t.profit_eur)}</b><span>${result(t)}</span>` : `<b class="even">läuft</b>`}</p>${plan(t)}
+    <p class="say"><small>Einstiegsgrund</small>${esc(t.reason)}</p><p class="say note"><small>Kommentar</small>${t.notes ? esc(t.notes) : `<span class="muted">Kein Kommentar</span>`}</p></div>
     <div class="thumbs">${thumb("einstieg", "Start")}${thumb("ende", "Ende")}</div><p class="err" id="imgErr" role="alert"></p>
-    <dl>${row("Von", fullTime(from(t)))}${row("Bis", t.close_time ? fullTime(to(t)) : "läuft noch")}${row("Dauer", t.close_time ? span(from(t), to(t)) : null)}
-    ${row("Einstieg", p(t.entry) ?? "nicht erfasst")}${row("Ausstieg", p(t.exit))}${row("Stop-Loss", p(t.stop) ?? "nicht erfasst")}${row("Stop-Loss am Ende", t.stop_end != null && t.stop_end !== t.stop ? p(t.stop_end) : null)}${row("Ziel", p(t.target) ?? "nicht erfasst")}
-    ${row("Chance-Risiko-Verhältnis", rr == null ? "nicht berechenbar" : ratioText(rr))}${row("Ergebnis", t.close_time ? result(t) : null, t.close_time ? resCls(t) : "")}${row("Einstiegsgrund", esc(t.reason))}${row("Was lief falsch", esc(t.error))}</dl>
-    ${t.notes ? `<h3>Kommentar</h3><p class="note">${esc(t.notes)}</p>` : ""}
+    <h3 class="rest">Weitere Angaben</h3><dl>${row("Was lief falsch", esc(t.error))}${row("Von", fullTime(from(t)))}${row("Bis", t.close_time ? fullTime(to(t)) : "läuft noch")}${row("Dauer", t.close_time ? span(from(t), to(t)) : null)}
+    ${row("Einstieg", p(t.entry) ?? "nicht erfasst")}${row("Ausstieg", p(t.exit))}${row("Stop-Loss", p(t.stop) ?? "nicht erfasst")}${row("Stop-Loss am Ende", t.stop_end != null && t.stop_end !== t.stop ? p(t.stop_end) : null)}${row("Ziel", p(t.target) ?? "nicht erfasst")}</dl>
     ${have.einstieg ? "" : photo("Chart vom Start ergänzen")}
     <div class="row"><button type="button" id="edit" class="primary">${t.close_time ? "Ergebnis ändern" : "Trade beenden"}</button><button type="button" id="del" class="danger">Löschen</button></div>`, null);
   $("#edit").onclick = () => { $("#dlg").close(); openFinish(t); };

@@ -1,6 +1,6 @@
 "use strict";
 // Liest XTB-Screenshots direkt auf dem Gerät aus (Tesseract, liegt in ocr/). Es wird kein Bild an einen Dienst geschickt.
-//   readShot(datei, "einstieg") → { name, direction, entry, stop, target }
+//   readShot(datei, "einstieg") → { name, direction, entry, stop, target, stop_eur, target_eur }
 //   readShot(datei, "ende")     → { name, profit, entry, exit, stop, target, start_at, end_at }
 // Nicht Erkanntes fehlt im Ergebnis; die Felder im Formular bleiben dann leer.
 const OCR = new URL("./ocr/", location.href).href;
@@ -98,6 +98,9 @@ async function readChart(im, W0, H0) {
   const s = got.stop, t = got.target;
   if (s?.price) out.stop = s.price.v;
   if (t?.price && !(s?.price && Math.max(t.price.v / s.price.v, s.price.v / t.price.v) > 3)) out.target = t.price.v;   // sonst verlesen
+  // Eurobeträge an den Linien. Steht der Stop-Loss schon im Gewinn, ist er nicht mehr der anfängliche
+  if (out.stop && s.eur < 0) out.stop_eur = s.eur;
+  if (out.target && t.eur > 0) out.target_eur = t.eur;
   if (out.stop && out.target && out.stop !== out.target) {
     out.direction = t.price.v > s.price.v ? "long" : "short";
     // Der Einstieg folgt aus den beiden Kursen und ihren Eurobeträgen (Gewinn wächst gleichmäßig mit dem Kurs)
