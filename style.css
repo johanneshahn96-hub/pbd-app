@@ -62,5 +62,5 @@ dl { margin:1rem 0 0; } dl div { display:flex; justify-content:space-between; ga
 #view { max-width:none; padding:0; background:#000; } #view div { min-height:100%; display:grid; align-items:center; } #view img { display:block; width:100%; max-height:100dvh; object-fit:contain; } #view.zoom img { width:auto; max-width:none; max-height:none; height:85dvh; } #viewClose { position:fixed; z-index:1; top:calc(env(safe-area-inset-top) + .5rem); left:1rem; }
 @media (prefers-reduced-motion:reduce) { *, dialog[open] { animation:none !important; transition:none !important; } }
 .shot { display:flex; gap:.8rem; margin-top:0; } .shot img { width:96px; height:190px; flex:none; object-fit:contain; background:#000; border-radius:6px; } .shot > div { flex:1; min-width:0; display:grid; gap:.5rem; align-content:start; } .shot .err { margin:0; }
-#keyNew { margin-top:.8rem; }
+#keyBox { margin-top:.8rem; }
 #paste { margin-top:.6rem; }

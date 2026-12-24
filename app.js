@@ -181,16 +181,16 @@ $("#paste").onclick = async () => {
     $("#inbox").scrollIntoView({ block: "center" });
   } catch (e) { msg.textContent = e.name === "NotAllowedError" ? "Nicht eingefügt. Tippe noch einmal und bestätige das kleine Feld „Einfügen“." : none; }
 };
+// Fertiger Text für „Kurzbefehl beschreiben“ (iOS 27): Das iPhone baut daraus den Kurzbefehl, auch der Code steht schon drin
+const shortcutText = (key) => `Nimm ein Bildschirmfoto auf. Rufe dann Inhalte von der URL ${API}/inbox ab, mit Methode POST, einem Header namens x-pbd-upload mit dem Wert ${key} und dem Bildschirmfoto als Datei im Haupttext. Zeige danach die Antwort als Mitteilung an.`;
 $("#keyNew").onclick = async () => {
-  if (!confirm("Neuen Code erzeugen? Ein bisheriger Code funktioniert danach nicht mehr.")) return;
+  if (!confirm("Neuen Text erzeugen? Ein bereits eingerichteter Kurzbefehl funktioniert danach nicht mehr.")) return;
   $("#keyMsg").textContent = "";
-  try { $("#keyOut").value = (await post("uploadkey", {})).key; $("#keyBox").hidden = false; } catch (e) { $("#keyMsg").textContent = e.message; }
+  try { $("#keyOut").value = shortcutText((await post("uploadkey", {})).key); $("#keyBox").hidden = false; } catch (e) { $("#keyMsg").textContent = e.message; }
 };
-$$("[data-copy]").forEach((b) => (b.onclick = async () => {
-  const f = $(`#${b.dataset.copy}`);
-  try { await navigator.clipboard.writeText(f.value); $("#keyMsg").textContent = "Kopiert."; } catch { f.select(); $("#keyMsg").textContent = "Bitte markieren und kopieren."; }
-}));
-$("#keyUrl").value = `${API}/inbox`;
+$("#keyCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("#keyOut").value); $("#keyMsg").textContent = "Kopiert."; } catch { $("#keyOut").select(); $("#keyMsg").textContent = "Bitte markieren und kopieren."; }
+};
 
 // ---------- Listen
 function showTab(name) {

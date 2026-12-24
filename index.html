@@ -47,11 +47,10 @@
   <section id="tab-more" class="tab" hidden>
     <h2>Zugang</h2>
     <p id="who" class="muted small"></p>
-    <details class="box"><summary>Kurzbefehl „Ans Journal“</summary>
-      <p class="muted small">Schickt einen Screenshot aus dem Teilen-Menü direkt hierher. Der Code kann nur Bilder ablegen, nichts lesen.</p>
-      <label class="field"><span>Adresse</span><input id="keyUrl" readonly></label><button type="button" data-copy="keyUrl">Adresse kopieren</button>
-      <div id="keyBox" hidden><label class="field"><span>Code (wird nur jetzt angezeigt)</span><input id="keyOut" readonly></label><button type="button" data-copy="keyOut">Code kopieren</button></div>
-      <button type="button" id="keyNew" class="primary">Code erzeugen</button>
+    <details class="box"><summary>Screenshot direkt schicken</summary>
+      <p class="muted small">Text erzeugen, kopieren und in der App Kurzbefehle bei „Kurzbefehl beschreiben“ einfügen. Der enthaltene Code kann nur Bilder ablegen, nichts lesen.</p>
+      <button type="button" id="keyNew" class="primary">Text erzeugen</button>
+      <div id="keyBox" hidden><textarea id="keyOut" rows="7" readonly aria-label="Text für den Kurzbefehl"></textarea><button type="button" id="keyCopy" class="primary">Text kopieren</button></div>
       <p id="keyMsg" class="small" role="status"></p>
     </details>
     <details class="box"><summary>Passwort ändern</summary>
