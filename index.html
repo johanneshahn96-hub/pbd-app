@@ -12,7 +12,7 @@
 <title>Trading-Journal</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=2">
-<link rel="stylesheet" href="./style.css?v=26">
+<link rel="stylesheet" href="./style.css?v=27">
 </head>
 <body>
 <header><h1>Trading<i>Journal</i></h1><span id="info" class="muted" role="status"></span></header>
@@ -48,8 +48,8 @@
     <h2>Zugang</h2>
     <p id="who" class="muted small"></p>
     <details class="box"><summary>Screenshots per Teilen schicken</summary>
-      <p class="muted small">Text erzeugen, kopieren und in der App Kurzbefehle bei „Kurzbefehl beschreiben“ einfügen. Der enthaltene Code kann nur Bilder ablegen, nichts lesen.</p>
-      <button type="button" id="keyNew" class="primary">Text erzeugen</button>
+      <p class="muted small">„Reparieren“ ersetzt nur den Code in deinem Kurzbefehl. „Neu anlegen“ ist für einen ganz neuen. Der Code kann nur Bilder ablegen, nichts lesen.</p>
+      <button type="button" id="keyFix" class="primary">Kurzbefehl reparieren</button> <button type="button" id="keyNew">Neu anlegen</button>
       <div id="keyBox" hidden><textarea id="keyOut" rows="7" readonly aria-label="Text für den Kurzbefehl"></textarea><button type="button" id="keyCopy" class="primary">Text kopieren</button></div>
       <p id="keyMsg" class="small" role="status"></p>
     </details>
@@ -74,7 +74,7 @@
 
 <dialog id="dlg"><form id="form"></form></dialog>
 <dialog id="view"><button type="button" id="viewClose" aria-label="Bild schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5m6-7-7 7 7 7"/></svg></button><div><img alt="Screenshot des Trades"></div></dialog>
-<script src="./ocr.js?v=26"></script>
-<script src="./app.js?v=26"></script>
+<script src="./ocr.js?v=27"></script>
+<script src="./app.js?v=27"></script>
 </body>
 </html>

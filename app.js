@@ -184,11 +184,15 @@ opt("#paste").onclick = async () => {
 };
 // Fertiger Text für „Kurzbefehl beschreiben“ (iOS 27): Das iPhone baut daraus den Kurzbefehl, auch der Code steht schon drin
 const shortcutText = (key) => `Empfange Bilder aus dem Share-Sheet. Rufe dann Inhalte von der URL ${API}/inbox ab, mit Methode POST, einem Header namens x-pbd-upload mit dem Wert ${key} und der in JPEG konvertierten Kurzbefehleingabe als Datei im Haupttext. Konvertiere das Bild also vor dem Senden in JPEG. Zeige danach die Antwort als Mitteilung an.`;
-opt("#keyNew").onclick = async () => {
-  if (!confirm("Neuen Text erzeugen? Ein bereits eingerichteter Kurzbefehl funktioniert danach nicht mehr.")) return;
+// Ändert nur den Code. „Änderung beschreiben“ verliert ihn sonst leicht (24.12.2026 passiert)
+const repairText = (key) => `Setze bei „Inhalte von URL abrufen“ den Header mit dem Namen x-pbd-upload auf den Wert ${key}. Falls dieser Header fehlt, füge ihn hinzu. Lass alles andere genau so, wie es ist.`;
+const makeKey = (text, ask) => async () => {
+  if (!confirm(ask)) return;
   $("#keyMsg").textContent = "";
-  try { $("#keyOut").value = shortcutText((await post("uploadkey", {})).key); $("#keyBox").hidden = false; } catch (e) { $("#keyMsg").textContent = e.message; }
+  try { $("#keyOut").value = text((await post("uploadkey", {})).key); $("#keyBox").hidden = false; } catch (e) { $("#keyMsg").textContent = e.message; }
 };
+opt("#keyNew").onclick = makeKey(shortcutText, "Text für einen neuen Kurzbefehl erzeugen? Ein bereits eingerichteter funktioniert danach nicht mehr.");
+opt("#keyFix").onclick = makeKey(repairText, "Neuen Code erzeugen? Danach den kopierten Text im Kurzbefehl einfügen.");
 opt("#keyCopy").onclick = async () => {
   try { await navigator.clipboard.writeText($("#keyOut").value); $("#keyMsg").textContent = "Kopiert."; } catch { $("#keyOut").select(); $("#keyMsg").textContent = "Bitte markieren und kopieren."; }
 };
