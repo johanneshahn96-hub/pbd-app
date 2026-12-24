@@ -1,5 +1,5 @@
 // Service Worker: App-Hülle offline verfügbar.
-const CACHE = "pbd-v19";
+const CACHE = "pbd-v20";
 const FIXED = "pbd-ocr-1";   // Texterkennung (7 MB): einmal laden, danach immer vom Gerät. Bei neuer Version Nummer erhöhen.
 const KEEP = [CACHE, FIXED, "pbd-bilder"];   // pbd-bilder: Trade-Bilder, verwaltet app.js
 const SHELL = ["./", "./index.html", "./ocr.js", "./app.js", "./style.css", "./fonts/titel.woff2", "./icons/kopf.webp", "./manifest.webmanifest", "./icons/icon-192.png"];

@@ -50,10 +50,16 @@ function euroAt(t, k) {
   const move = t.exit - t.entry, v = t.profit_eur / move * (t[k] - t.entry);
   return t[k] != null && t.profit_eur && Math.sign(t.profit_eur) === Math.sign(move) * (t.direction === "long" ? 1 : -1) && isFinite(v) ? `etwa ${euro(Math.round(v))}` : null;
 }
+// Balken wie die Zahlen darunter: links bis zum Ziel, rechts bis zum Stop-Loss, geteilt am Einstieg. Die helle Marke zeigt den Ausstieg.
+function scale(t, rr) {
+  if (rr == null) return "";
+  const at = t.exit == null ? null : Math.min(100, Math.max(0, 100 * (t.target - t.exit) / (t.target - t.stop)));
+  return `<span class="scale" aria-hidden="true"><i class="chance" style="flex:${rr}"></i><i class="risk" style="flex:1"></i>${at == null ? "" : `<i class="at" style="left:${at}%"></i>`}</span>`;
+}
 // Die drei wichtigsten Zahlen vor dem Einstieg
 function plan(t) {
   const rr = ratio(t), box = (l, v, k = "") => `<span><small>${l}</small><b class="${v == null ? "none" : k}">${v ?? "–"}</b></span>`;
-  return `<span class="plan">${box("Gewinn am Ziel", euroAt(t, "target"), "pos")}${box("Verlust am Stop-Loss", euroAt(t, "stop"), "neg")}${box("Chance zu Risiko", rr == null ? null : ratioText(rr))}</span>`;
+  return `${scale(t, rr)}<span class="plan">${box("Gewinn am Ziel", euroAt(t, "target"), "pos")}${box("Verlust am Stop-Loss", euroAt(t, "stop"), "neg")}${box("Chance zu Risiko", rr == null ? null : ratioText(rr))}</span>`;
 }
 const ratioText = (v) => `${v.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 2 })} zu 1`;
 
@@ -366,7 +372,10 @@ async function openDetail(t) {
   if (add) add.onchange = async () => {   // Startbild fehlt (zum Beispiel nachgetragener Trade)
     const file = add.files[0], txt = $(".photo span", $("#form")); if (!file) return;
     err.textContent = ""; txt.textContent = "Speichert …";
-    try { IMG = await shrink(file); await store(t, "einstieg"); $("#dlg").close(); render(); openDetail(t); }
+    try {
+      const x = await readShot(file, "einstieg").catch(() => ({})), add = {};   // fehlende Werte aus dem Bild ergänzen
+      for (const k of ["entry", "stop", "target", "stop_eur", "target_eur"]) if (t[k] == null && x[k] != null) add[k] = x[k];
+      t = { ...t, ...add }; IMG = await shrink(file); await store(t, "einstieg"); $("#dlg").close(); render(); openDetail(t); }
     catch { txt.textContent = "Chart vom Start ergänzen"; add.value = ""; err.textContent = "Das Bild konnte nicht gespeichert werden. Bitte noch einmal versuchen."; }
   };
   URLS.forEach((u) => URL.revokeObjectURL(u)); URLS = [];
