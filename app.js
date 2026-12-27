@@ -3,8 +3,9 @@
 const $ = (s, el = document) => el.querySelector(s);
 const opt = (s) => $(s) || {};   // fehlt in einer älteren, zwischengespeicherten Seite: App muss trotzdem starten
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
-const LS = { key: "pbd_key", user: "pbd_user", state: "journal_state", imgs: "journal_imgs" };
+const LS = { key: "pbd_key", user: "pbd_user", state: "journal_state", imgs: "journal_imgs", strat: "journal_strategie" };
 const API = "https://yeksfznkywqxqvhirenw.supabase.co/functions/v1/pbd-api"; // Supabase Edge Function
+const STRAT_API = API.replace("pbd-api", "pbd-strategie");   // mitlaufende Strategie, nur lesen
 // Auswahlknöpfe: hier ändern, wenn andere Begriffe gewünscht sind
 const MARKETS = ["Aktie", "DAX", "S&P 500", "Nasdaq", "Dow", "Gold", "Andere"];
 const REASONS = ["Ausbruch", "Rücksetzer im Trend", "Umkehr", "Sonstiges"];
@@ -20,6 +21,10 @@ try { TRADES = JSON.parse(localStorage.getItem(LS.state) || "[]"); } catch { /* 
 
 let IMGS = {};   // welche Bilder es gibt: { Trade: { einstieg: Stand, ende: Stand } }
 try { IMGS = JSON.parse(localStorage.getItem(LS.imgs) || "{}"); } catch { /* leer */ }
+let STRAT = { trades: [], images: [], stand: null };   // mitlaufende Strategie, vom Server gerechnet, in der App nur zum Ansehen
+try { STRAT = JSON.parse(localStorage.getItem(LS.strat)) || STRAT; } catch { /* leer */ }
+const stratImgs = () => { for (const i of STRAT.images) (IMGS[i.trade_id] ||= {})[i.kind] = i.v; };
+stratImgs();
 let INBOX = [];   // Bilder ohne Trade: { id, at }, eingefügt (pasted, nur auf dem Gerät) oder vom Kurzbefehl
 const keep = () => { localStorage.setItem(LS.state, JSON.stringify(TRADES)); localStorage.setItem(LS.imgs, JSON.stringify(IMGS)); };
 
@@ -67,7 +72,7 @@ const ratioText = (v) => `${v.toLocaleString("de-DE", { minimumFractionDigits: 1
 
 // ---------- Server
 async function api(path, opts = {}) {
-  const r = await fetch(`${API}/${path}`, { ...opts, headers: { "content-type": "application/json", "x-pbd-key": KEY } });
+  const r = await fetch(`${/^strategie$|^images\/s-/.test(path) ? STRAT_API : API}/${path}`, { ...opts, headers: { "content-type": "application/json", "x-pbd-key": KEY } });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== "login" && path !== "password" && path !== "setup") { setKey(""); showLogin("Bitte neu anmelden."); throw new Error("Bitte neu anmelden."); }
   if (!r.ok) throw new Error(j.error || `Fehler ${r.status}`);
@@ -109,7 +114,7 @@ $("#pwForm").onsubmit = async (ev) => {
 };
 $("#logout").onclick = async () => {
   await post("logout", {}).catch(() => {});
-  setKey(""); TRADES = []; IMGS = {}; INBOX = []; SHOTS.clear(); opt("#keyBox").hidden = true; opt("#keyOut").value = ""; localStorage.removeItem(LS.state); localStorage.removeItem(LS.imgs); if (window.caches) await caches.delete(PICS).catch(() => {}); showLogin();
+  setKey(""); TRADES = []; IMGS = {}; INBOX = []; STRAT = { trades: [], images: [], stand: null }; localStorage.removeItem(LS.strat); renderStrat(); SHOTS.clear(); opt("#keyBox").hidden = true; opt("#keyOut").value = ""; localStorage.removeItem(LS.state); localStorage.removeItem(LS.imgs); if (window.caches) await caches.delete(PICS).catch(() => {}); showLogin();
 };
 
 async function load() {
@@ -121,7 +126,7 @@ async function load() {
     const s = await api("state");
     TRADES = s.trades || []; IMGS = {}; INBOX = [...INBOX.filter((x) => x.pasted), ...(s.inbox || [])];
     for (const i of s.images || []) (IMGS[i.trade_id] ||= {})[i.kind] = i.v;
-    keep(); $("#info").textContent = ""; render(); if (INBOX.length) ocrWorker().catch(() => {}); preload();
+    stratImgs(); keep(); $("#info").textContent = ""; render(); if (INBOX.length) ocrWorker().catch(() => {}); preload(); if (!$("#tab-strat").hidden) loadStrat();
   } catch (e) { if (KEY) $("#info").textContent = "Keine Verbindung"; }
 }
 
@@ -202,6 +207,7 @@ function showTab(name) {
   $$(".tab").forEach((t) => (t.hidden = t.id !== `tab-${name}`));
   $$("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
   window.scrollTo(0, 0);
+  if (name === "strat") { renderStrat(); loadStrat(); }
 }
 $$("nav button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 const head = (t) => `<span class="dir">${t.direction === "long" ? "▲ Long" : "▼ Short"}</span> ${esc(t.cfd)}`;
@@ -256,6 +262,44 @@ function renderStats(c) {
     <div><b>${Math.round(100 * clean / c.length)} %</b><span>ohne Fehler</span></div><div><b>${even.length}</b><span>Break Even</span></div></div>
     <p class="muted small">${rest === 0 ? `${c.length} Trades erreicht: Zeit für eine Auswertung mit Claude.` : `Noch ${REVIEW_EVERY - rest} Trades bis zur nächsten Auswertung mit Claude. Einzelne Zeilen mit wenigen Trades sagen noch nichts aus.`}</p>
     ${group(c, "Fehler", (t) => t.error)}${group(c, "Einstiegsgrund", (t) => t.reason)}${group(c, "Markt", (t) => t.cfd)}${group(c, "Uhrzeit des Einstiegs", (t) => slot(from(t)))}`;
+}
+
+// ---------- Strategie: läuft automatisch mit, getrennt von den eigenen Trades
+const day = (iso) => new Date(iso).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+const STRAT_STEP = 30; let stratShow = STRAT_STEP;
+async function loadStrat() {
+  try {
+    STRAT = await api("strategie"); stratImgs(); renderStrat();
+    try { localStorage.setItem(LS.strat, JSON.stringify(STRAT)); } catch { /* Speicher voll: beim nächsten Mal neu laden */ }
+  } catch { if (KEY && !STRAT.trades.length) $("#strat").innerHTML = `<p class="muted empty">Keine Verbindung.</p>`; }
+}
+const stratPlan = (t) => { const box = (l, v, k = "") => `<span><small>${l}</small><b class="${k}">${v}</b></span>`; return `<span class="plan">${box("Einstieg", price(t.entry))}${box("Stop-Loss", price(t.stop), "neg")}${box("Ausstieg", isOpen(t) ? "läuft" : price(t.exit))}</span>`; };
+const stratCard = (t) => `<div class="card long"><button class="open" data-id="${esc(t.id)}"><span class="top"><b>${head(t)}</b>${isOpen(t) ? `<b class="even">läuft</b>` : `<b class="${resCls(t)}">${euro(t.profit_eur)}</b>`}</span>
+  ${stratPlan(t)}<span class="why"><b>${esc(t.reason)}</b></span><span class="sub">${when(t.open_time)}${isOpen(t) ? "" : ` · ${esc(t.exit_reason)}`}</span></button></div>`;
+function renderStrat() {
+  const s = [...STRAT.trades].sort((a, b) => b.open_time.localeCompare(a.open_time)), o = s.filter(isOpen), c = s.filter((t) => !isOpen(t)), el = $("#strat");
+  if (!s.length) { el.innerHTML = `<p class="muted empty">Noch keine Trades der Strategie.</p>`; return; }
+  const win = c.filter((t) => t.profit_eur > 0), los = c.filter((t) => t.profit_eur < 0), sum = total(c), avg = (a) => (a.length ? euro(total(a) / a.length) : "–");
+  let run = 0, top = 0, dip = 0;   // größter Rückgang vom bisherigen Höchststand, in Reihenfolge der Ausstiege
+  for (const t of [...c].sort((a, b) => a.close_time.localeCompare(b.close_time))) { run += t.profit_eur; top = Math.max(top, run); dip = Math.max(dip, top - run); }
+  const box = (v, l, k = "") => `<div><b class="${k}">${v}</b><span>${l}</span></div>`;
+  el.innerHTML = `<p class="sum ${cls(sum)}">${euro(sum)}</p><p class="muted small">Summe aus ${c.length} beendeten Trades seit 19.11.2026 bei 50 € Risiko je Trade${STRAT.stand ? `. Gerechnet bis ${day(STRAT.stand)}` : ""}</p>
+    <div class="stats">${box(quote(c), "Trefferquote")}${box(los.length ? (total(win) / -total(los)).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "–", "Gewinnfaktor")}
+    ${box(avg(win), "Gewinn im Schnitt", "pos")}${box(avg(los), "Verlust im Schnitt", "neg")}${box(euro(-dip), "größter Rückgang")}${box(c.length, "beendete Trades")}</div>
+    <p class="muted small">Papierhandel mit Kursen von Dukascopy, nicht von XTB. Spread und Haltekosten sind abgezogen. Neue Trades kommen nach US-Börsenschluss.</p>
+    ${o.length ? `<h3>Offen</h3>${o.map(stratCard).join("")}` : ""}<h3>Beendet</h3>${c.slice(0, stratShow).map(stratCard).join("")}
+    ${c.length > stratShow ? `<button id="stratMore" class="big">Mehr anzeigen</button>` : ""}${group(c, "Markt", (t) => t.cfd)}${group(c, "Ausstieg", (t) => t.exit_reason)}`;
+  $$(".card .open", el).forEach((b) => (b.onclick = () => openStrat(STRAT.trades.find((t) => t.id === b.dataset.id))));
+  if ($("#stratMore")) $("#stratMore").onclick = () => { stratShow += STRAT_STEP; renderStrat(); };
+}
+function openStrat(t) {
+  const row = (l, v) => `<div><dt>${l}</dt><dd>${v}</dd></div>`;
+  openForm(`${bar("Trade der Strategie")}<p class="lead long"><span>${head(t)}</span></p>
+    <div class="main"><p class="res"><small>Ergebnis</small>${isOpen(t) ? `<b class="even">läuft</b>` : `<b class="${resCls(t)}">${euro(t.profit_eur)}</b><span>${result(t)}</span>`}</p>${stratPlan(t)}
+    <p class="say"><small>Einstiegsgrund</small>${esc(t.reason)}</p><p class="say"><small>Ausstiegsregel</small>${esc(t.rule)}, vorher Stop-Loss</p></div>
+    ${thumbs(t)}<p class="err" id="imgErr" role="alert"></p>
+    <h3 class="rest">Weitere Angaben</h3><dl>${row("Von", fullTime(t.open_time))}${row("Bis", isOpen(t) ? "läuft noch" : fullTime(t.close_time))}${isOpen(t) ? "" : row("Dauer", span(t.open_time, t.close_time)) + row("Beendet durch", esc(t.exit_reason))}${row("Risiko", euro(-t.stop_eur).slice(1))}</dl>`, null);
+  showPics(t);
 }
 
 // ---------- Formulare
@@ -411,13 +455,16 @@ function openFinish(t, shot) {
 }
 const span = (a, b) => { const m = Math.round((new Date(b) - new Date(a)) / 60000), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24; return [d && `${d} ${d === 1 ? "Tag" : "Tage"}`, h && `${h} ${h === 1 ? "Stunde" : "Stunden"}`, !d && `${m % 60} ${m % 60 === 1 ? "Minute" : "Minuten"}`].filter(Boolean).join(" "); };
 let URLS = [];
+function thumbs(t) {
+  const thumb = (kind, l) => (IMGS[t.id]?.[kind] ? `<button type="button" class="thumb" data-kind="${kind}" aria-label="Bild ${l} vergrößern"><img alt=""><span>${l}</span></button>` : "");
+  return `<div class="thumbs">${thumb("einstieg", "Start")}${thumb("ende", "Ende")}</div>`;
+}
 async function openDetail(t) {
   const have = IMGS[t.id] || {}, row = (l, v, k = "") => (v == null || v === "" ? "" : `<div><dt>${l}</dt><dd class="${k}">${v}</dd></div>`), p = (v) => (v == null ? null : price(v));
-  const thumb = (kind, l) => (have[kind] ? `<button type="button" class="thumb" data-kind="${kind}" aria-label="Bild ${l} vergrößern"><img alt=""><span>${l}</span></button>` : "");
   openForm(`${bar("Trade")}<p class="lead ${t.direction}"><span>${head(t)}</span></p>
     <div class="main"><p class="res"><small>Ergebnis</small>${t.close_time ? `<b class="${resCls(t)}">${euro(t.profit_eur)}</b><span>${result(t)}</span>` : `<b class="even">läuft</b>`}</p>${plan(t)}
     <p class="say"><small>Einstiegsgrund</small>${esc(t.reason)}</p><p class="say note"><small>Kommentar</small>${t.notes ? esc(t.notes) : `<span class="muted">Kein Kommentar</span>`}</p></div>
-    <div class="thumbs">${thumb("einstieg", "Start")}${thumb("ende", "Ende")}</div><p class="err" id="imgErr" role="alert"></p>
+    ${thumbs(t)}<p class="err" id="imgErr" role="alert"></p>
     <h3 class="rest">Weitere Angaben</h3><dl>${row("Was lief falsch", esc(t.error))}${row("Von", fullTime(from(t)))}${row("Bis", t.close_time ? fullTime(to(t)) : "läuft noch")}${row("Dauer", t.close_time ? span(from(t), to(t)) : null)}
     ${row("Einstieg", p(t.entry) ?? "nicht erfasst")}${row("Ausstieg", p(t.exit))}${row("Stop-Loss", p(t.stop) ?? "nicht erfasst")}${row("Stop-Loss am Ende", t.stop_end != null && t.stop_end !== t.stop ? p(t.stop_end) : null)}${row("Ziel", p(t.target) ?? "nicht erfasst")}</dl>
     ${have.einstieg ? "" : photo("Chart vom Start ergänzen")}
@@ -438,6 +485,10 @@ async function openDetail(t) {
       t = { ...t, ...add }; IMG = await shrink(file); await store(t, "einstieg"); $("#dlg").close(); render(); openDetail(t); }
     catch { txt.textContent = "Chart vom Start ergänzen"; add.value = ""; err.textContent = "Das Bild konnte nicht gespeichert werden. Bitte noch einmal versuchen."; }
   };
+  await showPics(t);
+}
+async function showPics(t) {
+  const err = $("#imgErr");
   URLS.forEach((u) => URL.revokeObjectURL(u)); URLS = [];
   const box = $(".thumbs"); if (!box.children.length) return;
   try {
