@@ -26,10 +26,15 @@ function crop(im, x, y, w, h, k) {
   g.putImageData(d, 0, 0);
   return cv;
 }
-async function text(cv, psm, chars = "") {
-  const w = await ocrWorker();
-  await w.setParameters({ tessedit_pageseg_mode: String(psm), tessedit_char_whitelist: chars });
-  return (await w.recognize(cv)).data.text;
+let QUEUE = Promise.resolve();   // eine Erkennung nach der anderen, sonst vermischen sich die Einstellungen zweier Bilder
+function text(cv, psm, chars = "") {
+  const job = QUEUE.then(async () => {
+    const w = await ocrWorker();
+    await w.setParameters({ tessedit_pageseg_mode: String(psm), tessedit_char_whitelist: chars });
+    return (await w.recognize(cv)).data.text;
+  });
+  QUEUE = job.catch(() => {});
+  return job;
 }
 // Chart: 28.170,0 oder 49.720 (Punkt = Tausender). Der letzte Trenner mit genau drei Ziffern dahinter ist ein Tausenderpunkt;
 // ein übersehenes Komma (27.5194) wird ergänzt.

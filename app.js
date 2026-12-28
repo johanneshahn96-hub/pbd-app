@@ -114,20 +114,20 @@ $("#pwForm").onsubmit = async (ev) => {
 };
 $("#logout").onclick = async () => {
   await post("logout", {}).catch(() => {});
-  setKey(""); TRADES = []; IMGS = {}; INBOX = []; STRAT = { trades: [], images: [], stand: null }; localStorage.removeItem(LS.strat); renderStrat(); SHOTS.clear(); opt("#keyBox").hidden = true; opt("#keyOut").value = ""; localStorage.removeItem(LS.state); localStorage.removeItem(LS.imgs); if (window.caches) await caches.delete(PICS).catch(() => {}); showLogin();
+  setKey(""); TRADES = []; IMGS = {}; INBOX = []; STRAT = { trades: [], images: [], stand: null }; localStorage.removeItem(LS.strat); renderStrat(); SHOTS.clear(); opt("#keyBox").hidden = true; opt("#keyOut").value = ""; localStorage.removeItem(LS.state); localStorage.removeItem(LS.imgs); if (window.caches) { await caches.delete(PICS).catch(() => {}); await caches.delete(SHOT_CACHE).catch(() => {}); } showLogin();
 };
 
 async function load() {
   if (!KEY) return showLogin();
   $("#login").hidden = true; $("nav").hidden = false;
   if ($$(".tab").every((t) => t.hidden)) showTab("journal");
-  render(); $("#info").textContent = "lädt …";
+  render(); $("#info").textContent = "lädt …"; const run = ++LOADS; fromDevice(run);
   try {
     const s = await api("state");
-    TRADES = s.trades || []; IMGS = {}; INBOX = [...INBOX.filter((x) => x.pasted), ...(s.inbox || [])];
+    TRADES = s.trades || []; IMGS = {}; INBOX = [...INBOX.filter((x) => x.pasted), ...(s.inbox || [])]; LOADS++; tidyDevice();
     initPush(s.push_key);
     for (const i of s.images || []) (IMGS[i.trade_id] ||= {})[i.kind] = i.v;
-    stratImgs(); keep(); $("#info").textContent = ""; render(); if (INBOX.length) ocrWorker().catch(() => {}); preload(); if (!$("#tab-strat").hidden) loadStrat();
+    stratImgs(); keep(); $("#info").textContent = ""; render(); readAhead(); preload(); if (!$("#tab-strat").hidden) loadStrat();
   } catch (e) { if (KEY) $("#info").textContent = "Keine Verbindung"; }
 }
 
@@ -153,9 +153,47 @@ async function preload() {
 
 // ---------- Eingang: Bilder vom Kurzbefehl
 const SHOTS = new Map();   // schon geladene Bilder
+const SHOT_CACHE = "pbd-eingang";   // Bilder, die sw.js schon mit der Mitteilung geladen hat, dazu der Zugang dafür
+const shotCache = () => (window.caches ? caches.open(SHOT_CACHE).catch(() => null) : Promise.resolve(null));
+let LOADS = 0;   // Zähler: Hat der Server schon geantwortet, zählt nur noch seine Liste
+async function fromDevice(run) {   // neue Bilder sofort zeigen, ohne auf den Server zu warten
+  try {
+    const c = await shotCache(); if (!c) return;
+    await c.put("./zugang", new Response(KEY));
+    const found = [];
+    for (const q of await c.keys()) {
+      const id = q.url.match(/\/eingang\/([\w-]+)$/)?.[1]; if (!id) continue;
+      const r = await c.match(q); if (!r) continue;
+      if (!SHOTS.has(id)) SHOTS.set(id, await r.blob()); found.push({ id, at: r.headers.get("x-at") });
+    }
+    const fresh = found.filter((x) => !INBOX.some((y) => y.id === x.id));
+    if (run !== LOADS || !fresh.length) return;
+    INBOX = [...INBOX, ...fresh].sort((a, b) => (a.at < b.at ? 1 : -1)); render(); readAhead();
+  } catch { /* dann vom Server */ }
+}
+async function tidyDevice() {   // Bilder entfernen, die es im Eingang nicht mehr gibt
+  try { const c = await shotCache(); for (const q of c ? await c.keys() : []) { const id = q.url.match(/\/eingang\/([\w-]+)$/)?.[1]; if (id && !INBOX.some((x) => x.id === id)) await c.delete(q); } } catch { /* beim nächsten Start */ }
+}
+const SHOT_LOADS = new Map();   // laufende Abrufe, damit kein Bild doppelt lädt
 async function shotBlob(id) {
-  if (!SHOTS.has(id)) { const r = await api(`inbox/${id}`); SHOTS.set(id, await (await fetch(`data:${r.type};base64,${r.data}`)).blob()); }
-  return SHOTS.get(id);
+  if (SHOTS.has(id)) return SHOTS.get(id);
+  if (!SHOT_LOADS.has(id)) SHOT_LOADS.set(id, (async () => {
+    const r = await fetch(`${API}/inbox/${id}?raw=1`, { headers: { "x-pbd-key": KEY } });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Fehler ${r.status}`);
+    SHOTS.set(id, await r.blob()); return SHOTS.get(id);
+  })().finally(() => SHOT_LOADS.delete(id)));
+  return SHOT_LOADS.get(id);
+}
+// Das neueste Bild schon auslesen, während es angezeigt wird. Beim Antippen sind die Werte dann da
+const READS = new Map();
+const readOnce = (id, kind, file) => {
+  const k = `${id}|${kind}`;
+  if (!READS.has(k)) { const p = readShot(file, kind); READS.set(k, p); p.catch(() => READS.delete(k)); }
+  return READS.get(k);
+};
+async function readAhead() {
+  const s = INBOX[0]; if (!s) return;
+  try { const file = await shotBlob(s.id), x = await readOnce(s.id, "einstieg", file); if (x.stop == null && x.target == null) await readOnce(s.id, "ende", file); } catch { /* dann beim Öffnen */ }
 }
 let SHOT_URLS = [];
 function renderInbox(open) {
@@ -175,7 +213,7 @@ function renderInbox(open) {
     $("[data-drop]", el).onclick = run(async () => { if (!confirm("Dieses Bild verwerfen?")) return; if (!INBOX.find((s) => s.id === id)?.pasted) await api(`inbox/${id}`, { method: "DELETE" }); dropShot(id); render(); });
   });
 }
-function dropShot(id) { INBOX = INBOX.filter((s) => s.id !== id); SHOTS.delete(id); }
+function dropShot(id) { INBOX = INBOX.filter((s) => s.id !== id); SHOTS.delete(id); READS.delete(`${id}|einstieg`); READS.delete(`${id}|ende`); shotCache().then((c) => c?.delete(`./eingang/${id}`)).catch(() => {}); }
 // Bild aus der Zwischenablage. Der Zugriff muss direkt im Tippen starten, sonst lehnt das iPhone ihn ab
 opt("#paste").onclick = async () => {
   const msg = $("#pasteMsg"), none = "Kein Bild kopiert. Beim Screenshot: Haken antippen, dann „Kopieren und löschen“."; msg.textContent = "";
@@ -380,14 +418,14 @@ async function usePhoto(file, id = null) {   // id: Bild kommt aus dem Eingang
   try {
     IMG = await shrink(file); USED = id;
     const im = $(".photo img", f); im.src = IMG; im.hidden = false; $(".photo span", f).textContent = "Anderes Bild wählen";
-    if (onRead) readInto(file);
+    if (onRead) readInto(file, id);
   } catch { IMG = null; USED = null; $("#formErr").textContent = "Das Bild konnte nicht gelesen werden."; }
 }
-function readInto(file) {
+function readInto(file, id) {
   const out = $("#read"), { kind, fill } = onRead, job = (async () => {
     out.className = "read busy"; out.textContent = "Bild wird ausgelesen …";
     let msg;
-    try { const x = await readShot(file, kind); if (READING !== job) return; msg = fill(x); }
+    try { const x = await (id ? readOnce(id, kind, file) : readShot(file, kind)); if (READING !== job) return; msg = fill(x); }
     catch { msg = "Das Auslesen hat nicht geklappt. Bitte die Felder selbst ausfüllen."; }
     if (READING === job && out.isConnected) { out.className = "read"; out.textContent = msg; }
   })();

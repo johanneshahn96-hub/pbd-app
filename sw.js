@@ -1,8 +1,9 @@
 // Service Worker: App-Hülle offline verfügbar.
-const CACHE = "pbd-v31";
+const CACHE = "pbd-v32";
 const FIXED = "pbd-ocr-1";   // Texterkennung (7 MB): einmal laden, danach immer vom Gerät. Bei neuer Version Nummer erhöhen.
-const KEEP = [CACHE, FIXED, "pbd-bilder"];   // pbd-bilder: Trade-Bilder, verwaltet app.js
-const SHELL = ["./", "./index.html", "./ocr.js?v=31", "./app.js?v=31", "./style.css?v=31", "./fonts/titel.woff2", "./icons/kopf.webp", "./manifest.webmanifest", "./icons/icon-192.png"];
+const KEEP = [CACHE, FIXED, "pbd-bilder", "pbd-eingang"];   // Trade-Bilder und neue Bilder, verwaltet app.js
+const INBOX_API = "https://yeksfznkywqxqvhirenw.supabase.co/functions/v1/pbd-api/inbox/";
+const SHELL = ["./", "./index.html", "./ocr.js?v=32", "./app.js?v=32", "./style.css?v=32", "./fonts/titel.woff2", "./icons/kopf.webp", "./manifest.webmanifest", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
@@ -12,9 +13,16 @@ self.addEventListener("activate", (e) => {
     .then(() => self.clients.claim()));
 });
 // Mitteilung nach dem Teilen eines Screenshots. Sie gehört zum Journal, deshalb öffnet Antippen immer die richtige App.
+// Das Bild lädt schon mit der Mitteilung, damit es beim Antippen sofort da ist.
+async function fetchShot(d) {
+  if (!/^[0-9a-f-]{36}$/.test(d.id || "")) return;
+  const c = await caches.open("pbd-eingang"), key = await c.match("./zugang"); if (!key) return;
+  const r = await fetch(`${INBOX_API}${d.id}?raw=1`, { headers: { "x-pbd-key": await key.text() } });
+  if (r.ok) await c.put(`./eingang/${d.id}`, new Response(await r.blob(), { headers: { "x-at": d.at || new Date().toISOString() } }));
+}
 self.addEventListener("push", (e) => {
   let d = {}; try { d = e.data.json(); } catch { /* ohne Inhalt */ }
-  e.waitUntil(self.registration.showNotification(d.title || "Journal", { body: d.body || "Bild ist im Journal.", tag: "bild", icon: "./icons/icon-192.png" }));
+  e.waitUntil(Promise.all([self.registration.showNotification(d.title || "Journal", { body: d.body || "Bild ist im Journal.", tag: "bild", icon: "./icons/icon-192.png" }), fetchShot(d).catch(() => {})]));
 });
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
