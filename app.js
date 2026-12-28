@@ -577,7 +577,7 @@ $("#view img").onclick = () => $("#view").classList.toggle("zoom");
 
 if ("serviceWorker" in navigator) {
   const had = !!navigator.serviceWorker.controller; let done = false;
-  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data === "neues-bild" && KEY && !$("#dlg").open) { showTab("journal"); load(); } });
+  navigator.serviceWorker.addEventListener("message", (e) => { if (!KEY || $("#dlg").open) return; if (e.data === "neues-bild") showTab("journal"); load(); });
   navigator.serviceWorker.register("./sw.js").catch(() => {});
   // Neue Version ist fertig geladen: einmal neu starten, aber nie mitten in einer Eingabe
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !done && !$("#dlg").open && !INBOX.some((x) => x.pasted)) { done = true; location.reload(); } });

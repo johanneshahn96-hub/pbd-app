@@ -1,9 +1,9 @@
 // Service Worker: App-Hülle offline verfügbar.
-const CACHE = "pbd-v32";
+const CACHE = "pbd-v33";
 const FIXED = "pbd-ocr-1";   // Texterkennung (7 MB): einmal laden, danach immer vom Gerät. Bei neuer Version Nummer erhöhen.
 const KEEP = [CACHE, FIXED, "pbd-bilder", "pbd-eingang"];   // Trade-Bilder und neue Bilder, verwaltet app.js
 const INBOX_API = "https://yeksfznkywqxqvhirenw.supabase.co/functions/v1/pbd-api/inbox/";
-const SHELL = ["./", "./index.html", "./ocr.js?v=32", "./app.js?v=32", "./style.css?v=32", "./fonts/titel.woff2", "./icons/kopf.webp", "./manifest.webmanifest", "./icons/icon-192.png"];
+const SHELL = ["./", "./index.html", "./ocr.js?v=33", "./app.js?v=33", "./style.css?v=33", "./fonts/titel.woff2", "./icons/kopf.webp", "./manifest.webmanifest", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));
@@ -17,8 +17,14 @@ self.addEventListener("activate", (e) => {
 async function fetchShot(d) {
   if (!/^[0-9a-f-]{36}$/.test(d.id || "")) return;
   const c = await caches.open("pbd-eingang"), key = await c.match("./zugang"); if (!key) return;
-  const r = await fetch(`${INBOX_API}${d.id}?raw=1`, { headers: { "x-pbd-key": await key.text() } });
-  if (r.ok) await c.put(`./eingang/${d.id}`, new Response(await r.blob(), { headers: { "x-at": d.at || new Date().toISOString() } }));
+  const headers = { "x-pbd-key": await key.text() }; let r;
+  for (let i = 0; i < 12; i++) {   // die Mitteilung kann schneller sein als das Speichern
+    r = await fetch(`${INBOX_API}${d.id}?raw=1`, { headers }); if (r.status !== 404) break;
+    await new Promise((ok) => setTimeout(ok, 250));
+  }
+  if (!r.ok) return;
+  await c.put(`./eingang/${d.id}`, new Response(await r.blob(), { headers: { "x-at": d.at || new Date().toISOString() } }));
+  for (const w of await self.clients.matchAll({ type: "window", includeUncontrolled: true })) w.postMessage("bild-da");   // offenes Journal zeigt es von selbst
 }
 self.addEventListener("push", (e) => {
   let d = {}; try { d = e.data.json(); } catch { /* ohne Inhalt */ }
