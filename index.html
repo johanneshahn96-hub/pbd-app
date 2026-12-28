@@ -12,7 +12,7 @@
 <title>Trading-Journal</title>
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png?v=2">
-<link rel="stylesheet" href="./style.css?v=30">
+<link rel="stylesheet" href="./style.css?v=31">
 </head>
 <body>
 <header><h1>Trading<i>Journal</i></h1><span id="info" class="muted" role="status"></span></header>
@@ -49,6 +49,11 @@
   <section id="tab-more" class="tab" hidden>
     <h2>Zugang</h2>
     <p id="who" class="muted small"></p>
+    <div class="box" id="pushBox" hidden>
+      <b>Mitteilung nach dem Teilen</b>
+      <p id="pushMsg" class="muted small" role="status"></p>
+      <button type="button" id="pushOn" class="primary">Mitteilungen erlauben</button>
+    </div>
     <details class="box"><summary>Screenshots per Teilen schicken</summary>
       <p class="muted small">„Reparieren“ ersetzt nur den Code in deinem Kurzbefehl. „Neu anlegen“ ist für einen ganz neuen. Der Code kann nur Bilder ablegen, nichts lesen.</p>
       <button type="button" id="keyFix" class="primary">Kurzbefehl reparieren</button> <button type="button" id="keyNew">Neu anlegen</button>
@@ -77,7 +82,7 @@
 
 <dialog id="dlg"><form id="form"></form></dialog>
 <dialog id="view"><button type="button" id="viewClose" aria-label="Bild schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12H5m6-7-7 7 7 7"/></svg></button><div><img alt="Screenshot des Trades"></div></dialog>
-<script src="./ocr.js?v=30"></script>
-<script src="./app.js?v=30"></script>
+<script src="./ocr.js?v=31"></script>
+<script src="./app.js?v=31"></script>
 </body>
 </html>

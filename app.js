@@ -125,6 +125,7 @@ async function load() {
   try {
     const s = await api("state");
     TRADES = s.trades || []; IMGS = {}; INBOX = [...INBOX.filter((x) => x.pasted), ...(s.inbox || [])];
+    initPush(s.push_key);
     for (const i of s.images || []) (IMGS[i.trade_id] ||= {})[i.kind] = i.v;
     stratImgs(); keep(); $("#info").textContent = ""; render(); if (INBOX.length) ocrWorker().catch(() => {}); preload(); if (!$("#tab-strat").hidden) loadStrat();
   } catch (e) { if (KEY) $("#info").textContent = "Keine Verbindung"; }
@@ -188,7 +189,7 @@ opt("#paste").onclick = async () => {
   } catch (e) { msg.textContent = e.name === "NotAllowedError" ? "Nicht eingefügt. Tippe noch einmal und bestätige das kleine Feld „Einfügen“." : none; }
 };
 // Fertiger Text für „Kurzbefehl beschreiben“ (iOS 27): Das iPhone baut daraus den Kurzbefehl, auch der Code steht schon drin
-const shortcutText = (key) => `Empfange Bilder aus dem Share-Sheet. Rufe dann Inhalte von der URL ${API}/inbox ab, mit Methode POST, einem Header namens x-pbd-upload mit dem Wert ${key} und der in JPEG konvertierten Kurzbefehleingabe als Datei im Haupttext. Konvertiere das Bild also vor dem Senden in JPEG. Zeige danach die Antwort als Mitteilung an.`;
+const shortcutText = (key) => `Empfange Bilder aus dem Share-Sheet. Rufe dann Inhalte von der URL ${API}/inbox ab, mit Methode POST, einem Header namens x-pbd-upload mit dem Wert ${key} und der in JPEG konvertierten Kurzbefehleingabe als Datei im Haupttext. Konvertiere das Bild also vor dem Senden in JPEG. Danach keine weitere Aktion.`;
 // Ändert nur den Code. „Änderung beschreiben“ verliert ihn sonst leicht (24.12.2026 passiert)
 const repairText = (key) => `Setze bei „Inhalte von URL abrufen“ den Header mit dem Namen x-pbd-upload auf den Wert ${key}. Falls dieser Header fehlt, füge ihn hinzu. Lass alles andere genau so, wie es ist.`;
 const makeKey = (text, ask) => async () => {
@@ -200,6 +201,38 @@ opt("#keyNew").onclick = makeKey(shortcutText, "Text für einen neuen Kurzbefehl
 opt("#keyFix").onclick = makeKey(repairText, "Neuen Code erzeugen? Danach den kopierten Text im Kurzbefehl einfügen.");
 opt("#keyCopy").onclick = async () => {
   try { await navigator.clipboard.writeText($("#keyOut").value); $("#keyMsg").textContent = "Kopiert."; } catch { $("#keyOut").select(); $("#keyMsg").textContent = "Bitte markieren und kopieren."; }
+};
+
+// ---------- Mitteilung „Bild ist im Journal“: kommt vom Server, Antippen öffnet immer das Journal
+let PUSH_KEY = null;
+const canPush = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const keyBytes = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(s.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+async function pushSub(test) {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(PUSH_KEY) });
+  await post("push", { sub, test });
+}
+function pushState(msg) {
+  if (!$("#pushBox")) return;
+  const p = canPush() ? Notification.permission : "none"; $("#pushBox").hidden = !PUSH_KEY; $("#pushOn").hidden = p === "denied" || p === "none";
+  $("#pushOn").textContent = p === "granted" ? "Probe schicken" : "Mitteilungen erlauben";
+  $("#pushMsg").textContent = msg || { granted: "Eingeschaltet. Nach „Ans Journal“ kommt eine Mitteilung, Antippen öffnet das Journal.", default: "Nach „Ans Journal“ meldet sich das Journal. Antippen öffnet es.",
+    denied: "Ausgeschaltet. Einschalten: Einstellungen → Mitteilungen → Journal.", none: "Nur möglich, wenn du das Journal über das Symbol auf dem Home-Bildschirm öffnest." }[p];
+}
+let pushDone = false;
+function initPush(key) {   // bei jedem Start: Anmeldung auffrischen, falls das iPhone sie erneuert hat
+  if (!key) return;
+  PUSH_KEY = key; pushState();
+  if (!pushDone && canPush() && Notification.permission === "granted") { pushDone = true; pushSub(false).catch(() => { pushDone = false; }); }
+}
+opt("#pushOn").onclick = async () => {
+  const b = $("#pushOn"); b.disabled = true;
+  try {
+    const p = await Notification.requestPermission();
+    if (p === "granted") { pushState("Einen Moment …"); await pushSub(true); pushDone = true; pushState("Eingerichtet. Die Probe-Mitteilung sollte jetzt erscheinen."); }
+    else pushState(p === "default" ? "Noch nicht erlaubt. Bitte noch einmal tippen." : "");
+  } catch (e) { pushState(`Hat nicht geklappt: ${e.message}`); }
+  b.disabled = false;
 };
 
 // ---------- Listen
@@ -506,6 +539,7 @@ $("#view img").onclick = () => $("#view").classList.toggle("zoom");
 
 if ("serviceWorker" in navigator) {
   const had = !!navigator.serviceWorker.controller; let done = false;
+  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data === "neues-bild" && KEY && !$("#dlg").open) { showTab("journal"); load(); } });
   navigator.serviceWorker.register("./sw.js").catch(() => {});
   // Neue Version ist fertig geladen: einmal neu starten, aber nie mitten in einer Eingabe
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (had && !done && !$("#dlg").open && !INBOX.some((x) => x.pasted)) { done = true; location.reload(); } });
