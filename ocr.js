@@ -50,17 +50,19 @@ function hue(r, g, b) {
   return 60 * (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4);
 }
 const COLORS = { stop: [22, 48], target: [154, 178] };
-// Sucht umrandete Kästchen einer Farbe: zwei waagerechte Kanten mit gleichem Anfang und Ende
+// Sucht umrandete Kästchen einer Farbe: eine durchgehende waagerechte Kante, gegenüber eine zweite, die Lücken haben darf
+// (neben Volumenprofil und Nachbaretiketten verschwimmt sie). Anfang und Ende rücken auf die senkrechten Seiten.
 function boxes(px, W, H, S, [lo, hi]) {
   const on = new Uint8Array(W * H), groups = [], near = (a, b) => Math.abs(a.x0 - b.x0) < S * 0.02 && Math.abs(a.x1 - b.x1) < S * 0.02;
   for (let i = 0, p = 0; i < on.length; i++, p += 4) { const h = hue(px[p], px[p + 1], px[p + 2]); on[i] = h >= lo && h <= hi ? 1 : 0; }
+  const row = (a, y) => { let n = 0; for (let x = a.x0; x < a.x1; x++) n += on[y * W + x] || on[(y + 1) * W + x]; return n / (a.x1 - a.x0); };
   for (let y = 0; y < H - 1; y++) {
     let x0 = -1, gap = 0;
     for (let x = Math.round(W * 0.4); x <= W; x++) {
       if (x < W && (on[y * W + x] || on[(y + 1) * W + x])) { if (x0 < 0) x0 = x; gap = 0; continue; }
-      if (x0 < 0 || (++gap < 12 && x < W)) continue;
+      if (x0 < 0 || (++gap < S * 0.02 && x < W)) continue;
       const r = { x0, x1: x - gap, y0: y, y1: y + 1 };
-      if (r.x1 - x0 > S * 0.042 && r.x1 - x0 < S * 0.24) {
+      if (r.x1 - x0 > S * 0.042 && r.x1 - x0 < S * 0.24 && row(r, y) > 0.7) {
         const q = groups.find((o) => y - o.y1 <= 1 && near(o, r));
         if (q) q.y1 = y + 1; else groups.push(r);
       }
@@ -69,32 +71,58 @@ function boxes(px, W, H, S, [lo, hi]) {
   }
   // Gefüllte Kästchen (gezeichnete Position) ausschließen: innen muss der Rand frei sein
   const hollow = (a, y) => { let n = 0; for (let x = a.x0; x < a.x1; x++) n += on[y * W + x]; return n < (a.x1 - a.x0) * 0.5; };
+  const side = (x0, step, y0, y1) => { for (let i = 0, x = x0 - step * 8; i < S * 0.03; i++, x += step) { let n = 0; for (let y = y0; y < y1; y++) n += on[y * W + x] || on[y * W + x + 1]; if (x < W - 1 && n > (y1 - y0) * 0.8) return x; } return x0; };
   const out = [];
-  for (const a of groups) for (const b of groups) {
-    const h = b.y0 - a.y1;
-    if (h > S * 0.0135 && h < S * 0.027 && near(a, b) && hollow(a, a.y1 + 3) && hollow(a, b.y0 - 3)) out.push({ x: Math.min(a.x0, b.x0), y: a.y1 + 1, w: Math.max(a.x1, b.x1) - Math.min(a.x0, b.x0), h });
+  for (const a of groups) for (const dir of [-1, 1]) {
+    let h = 0, most = 0.55;
+    for (let d = Math.ceil(S * 0.0135); d < S * 0.027; d++) {
+      const y = dir > 0 ? a.y1 + d : a.y0 - d - 1; if (y < 0 || y > H - 2) break;
+      const c = row(a, y); if (c > most) { most = c; h = d; }
+    }
+    if (!h) continue;
+    const top = dir > 0 ? a.y1 + 1 : a.y0 - h + 1, end = top + h - 1; if (!hollow(a, top + 2) || !hollow(a, end - 3)) continue;
+    const x = side(a.x0, 1, top, end), w = side(a.x1 - 1, -1, top, end) + 1 - x;
+    if (w <= S * 0.042) continue;
+    const twin = out.find((o) => Math.abs(o.y - top) < 6 && Math.abs(o.x - x) < 12);   // dasselbe Kästchen: das breitere behalten
+    if (!twin) out.push({ x, y: top, w, h }); else if (w > twin.w) Object.assign(twin, { x, y: top, w, h });
   }
   return out.sort((a, b) => b.w - a.w);
 }
-async function readChart(im, W0, H0) {
-  const out = {}, S = 1600, k = S / Math.max(W0, H0), W = Math.round(W0 * k), H = Math.round(H0 * k);
-  const top = await text(crop(im, W0 * 0.1, 0, W0 * 0.75, Math.min(H0, W0) * 0.14, 1.5 * k), 11);
-  const title = top.split("\n").map((l) => l.match(/^\W*(.{2,40}?)\s*[-–—·•.:]\s*(?:\d{1,3}\s?[a-zA-Z]{0,3}|[a-zA-Z])\s*[-–—·•.:]/)).find(Boolean);
-  if (title) out.name = title[1].trim();
+async function chartPass(im, W0, H0, S, sure, vote) {
+  const k = S / Math.max(W0, H0), W = Math.round(W0 * k), H = Math.round(H0 * k);
   const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
   const g = cv.getContext("2d", { willReadFrequently: true }); g.drawImage(im, 0, 0, W, H);
-  const px = g.getImageData(0, 0, W, H).data, got = {};
+  const px = g.getImageData(0, 0, W, H).data; cv.width = 0;
   for (const kind of ["stop", "target"]) {
+    const done = {};
     for (const b of boxes(px, W, H, S, COLORS[kind])) {
-      const price = b.x + b.w > W * 0.88 && b.w < S * 0.09;   // Kästchen an der Preisachse, sonst Kästchen mit Eurobetrag
+      if (b.h > S * 0.0215 && b.w < S * 0.17 && b.x + S * 0.2 < W * 0.88) b.w = Math.round(S * 0.195);   // Kästchen mit Eurobetrag, dessen Kante rechts verschwimmt: übliche Breite
+      const price = b.x + b.w > W * 0.88 && b.w < S * 0.09, part = price ? "price" : "eur", key = `${kind} ${part}`;   // Kästchen an der Preisachse, sonst Kästchen mit Eurobetrag
       if (b.x + b.w > W * 0.88 && (!price || b.h > S * 0.0225)) continue;
-      if (price ? got[kind]?.price : got[kind]?.eur != null || b.w < S * 0.1) continue;
-      const m = 7, t = await text(crop(im, (b.x + m) / k, b.y / k, (b.w - 2 * m) / k, b.h / k, 2.2 * k), 7, price ? "0123456789.," : "");
-      if (price) { const n = chartNum(t); if (n && /\d.*\d/.test(t)) (got[kind] ||= {}).price = n; continue; }
+      if (done[part] || sure(key) || (!price && b.w < S * 0.1)) continue;
+      const m = 7, t = await text(crop(im, (b.x + m) / k, b.y / k, (b.w - 2 * m) / k, b.h / k, 2.2 * 1600 / S * k), 7, price ? "0123456789.," : "");
+      if (price) { const n = chartNum(t); if (n && /\d.*\d/.test(t)) { vote(key, n); done.price = 1; } continue; }
       const e = t.replace(/[—–−]/g, "-").match(/([+-])\s*(\d[\d., ]*\d)\s*E|(\d[\d., ]*[.,]\s?\d{2})\s*E/);
-      if (e) (got[kind] ||= {}).eur = (e[1] === "-" || (!e[1] && kind === "stop") ? -1 : 1) * Number((e[2] || e[3]).replace(/\D/g, "")) / 100;   // immer zwei Nachkommastellen
+      if (e) { vote(key, { v: (e[1] === "-" || (!e[1] && kind === "stop") ? -1 : 1) * Number((e[2] || e[3]).replace(/\D/g, "")) / 100 }); done.eur = 1; }   // immer zwei Nachkommastellen
     }
   }
+}
+// Die Kanten der Kästchen sind nur ein bis zwei Bildpunkte dick und verschwimmen je nach Verkleinerung mit den Nachbarn.
+// Deshalb mehrere Durchgänge in verschiedenen Größen: Ein Wert gilt als sicher, sobald zwei Durchgänge ihn gleich lesen.
+const SIZES = [1600, 1720, 1540, 1840, 1660, 1960, 1480, 1780];
+async function readChart(im, W0, H0) {
+  const out = {}, k0 = 1600 / Math.max(W0, H0);
+  const top = await text(crop(im, W0 * 0.1, 0, W0 * 0.75, Math.min(H0, W0) * 0.14, 1.5 * k0), 11);
+  const title = top.split("\n").map((l) => l.match(/^\W*(.{2,40}?)\s*[-–—·•.:]\s*(?:\d{1,3}\s?[a-zA-Z]{0,3}|[a-zA-Z])\s*[-–—·•.:]/)).find(Boolean);
+  if (title) out.name = title[1].trim();
+  const votes = { "stop price": [], "stop eur": [], "target price": [], "target eur": [] };   // je Wert { v, dec, n }, häufigster zuerst
+  const vote = (key, x) => { const l = votes[key], q = l.find((o) => o.v === x.v); if (q) q.n++; else l.push({ ...x, n: 1 }); l.sort((a, b) => b.n - a.n); };
+  const sure = (key) => votes[key][0]?.n >= 2 && votes[key][0].n > (votes[key][1]?.n || 0);
+  for (const [i, S] of SIZES.entries()) {
+    await chartPass(im, W0, H0, S, sure, vote);
+    if (Object.keys(votes).every(sure) || (i === 3 && Object.values(votes).every((l) => !l.length))) break;   // fertig oder Chart ohne XTB-Linien
+  }
+  const best = (kind) => ({ price: votes[`${kind} price`][0], eur: votes[`${kind} eur`][0]?.v }), got = { stop: best("stop"), target: best("target") };
   const s = got.stop, t = got.target;
   if (s?.price) out.stop = s.price.v;
   if (t?.price && !(s?.price && Math.max(t.price.v / s.price.v, s.price.v / t.price.v) > 3)) out.target = t.price.v;   // sonst verlesen
