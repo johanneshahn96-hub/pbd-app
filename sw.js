@@ -1,8 +1,8 @@
 // Service Worker: App-Hülle offline verfügbar.
-const CACHE = "pbd-v29";
+const CACHE = "pbd-v30";
 const FIXED = "pbd-ocr-1";   // Texterkennung (7 MB): einmal laden, danach immer vom Gerät. Bei neuer Version Nummer erhöhen.
 const KEEP = [CACHE, FIXED, "pbd-bilder"];   // pbd-bilder: Trade-Bilder, verwaltet app.js
-const SHELL = ["./", "./index.html", "./ocr.js?v=29", "./app.js?v=29", "./style.css?v=29", "./fonts/titel.woff2", "./icons/kopf.webp", "./manifest.webmanifest", "./icons/icon-192.png"];
+const SHELL = ["./", "./index.html", "./ocr.js?v=30", "./app.js?v=30", "./style.css?v=30", "./fonts/titel.woff2", "./icons/kopf.webp", "./manifest.webmanifest", "./icons/icon-192.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))).then(() => self.skipWaiting()));

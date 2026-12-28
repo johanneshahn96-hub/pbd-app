@@ -58,7 +58,7 @@ function boxes(px, W, H, S, [lo, hi]) {
   const row = (a, y) => { let n = 0; for (let x = a.x0; x < a.x1; x++) n += on[y * W + x] || on[(y + 1) * W + x]; return n / (a.x1 - a.x0); };
   for (let y = 0; y < H - 1; y++) {
     let x0 = -1, gap = 0;
-    for (let x = Math.round(W * 0.4); x <= W; x++) {
+    for (let x = Math.round(W * (H > W ? 0.12 : 0.4)); x <= W; x++) {
       if (x < W && (on[y * W + x] || on[(y + 1) * W + x])) { if (x0 < 0) x0 = x; gap = 0; continue; }
       if (x0 < 0 || (++gap < S * 0.02 && x < W)) continue;
       const r = { x0, x1: x - gap, y0: y, y1: y + 1 };
@@ -112,7 +112,8 @@ async function chartPass(im, W0, H0, S, sure, vote) {
 const SIZES = [1600, 1720, 1540, 1840, 1660, 1960, 1480, 1780];
 async function readChart(im, W0, H0) {
   const out = {}, k0 = 1600 / Math.max(W0, H0);
-  const top = await text(crop(im, W0 * 0.1, 0, W0 * 0.75, Math.min(H0, W0) * 0.14, 1.5 * k0), 11);
+  const top = await text(H0 > W0 ? crop(im, 0, H0 * 0.115, W0 * 0.8, H0 * 0.06, 1.5 * k0)   // Hochformat: Name steht unter der Symbolleiste
+    : crop(im, W0 * 0.1, 0, W0 * 0.75, H0 * 0.14, 1.5 * k0), 11);
   const title = top.split("\n").map((l) => l.match(/^\W*(.{2,40}?)\s*[-–—·•.:]\s*(?:\d{1,3}\s?[a-zA-Z]{0,3}|[a-zA-Z])\s*[-–—·•.:]/)).find(Boolean);
   if (title) out.name = title[1].trim();
   const votes = { "stop price": [], "stop eur": [], "target price": [], "target eur": [] };   // je Wert { v, dec, n }, häufigster zuerst
