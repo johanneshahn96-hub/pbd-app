@@ -7,10 +7,11 @@ const LS = { key: "pbd_key", user: "pbd_user", state: "journal_state", imgs: "jo
 const API = "https://yeksfznkywqxqvhirenw.supabase.co/functions/v1/pbd-api"; // Supabase Edge Function
 const STRAT_API = API.replace("pbd-api", "pbd-strategie");   // mitlaufende Strategie, nur lesen
 // Auswahlknöpfe: hier ändern, wenn andere Begriffe gewünscht sind
-const MARKETS = ["Aktie", "DAX", "S&P 500", "Nasdaq", "Dow", "Gold", "Andere"];
+const MARKETS = ["Aktie", "DAX", "S&P 500", "Nasdaq", "Dow", "Nikkei", "Hang Seng", "Gold", "Andere"];
 const REASONS = ["Ausbruch", "Rücksetzer im Trend", "Umkehr", "Sonstiges"];
 const NO_ERROR = "Kein Fehler";
 const ERRORS = [NO_ERROR, "Kein Plan", "Stop-Loss verschoben", "Zu früh raus", "Zu spät raus", "Aus Ärger"];
+const OWN_ERROR = "Sonstiges";   // öffnet ein Textfeld, gespeichert wird der eigene Text in error
 const RESULTS = ["Gewinn", "Verlust", "Break Even"];
 const EVEN_EUR = 2;   // bis zu diesem Betrag schlägt die App nach dem Auslesen „Break Even“ vor
 const REVIEW_EVERY = 20;
@@ -397,7 +398,8 @@ const pick = (name, v) => { const e = $$(`#form [name=${name}]`).find((x) => x.v
 // Name aus dem Bild einem Markt zuordnen
 function market(name) {
   const n = name.trim(), u = n.toUpperCase().replace(/O(?=[O\d]|$)/g, "0");
-  const known = [[/^US\s?100|^NASDAQ/, "Nasdaq"], [/^US\s?500|^S&P/, "S&P 500"], [/^US\s?30|^D[O0]W/, "Dow"], [/^(DE|GER)\s?[34]0|^DAX/, "DAX"], [/^G[O0]LD|^XAU/, "Gold"]].find(([re]) => re.test(u));
+  const known = [[/^US\s?100|^NASDAQ/, "Nasdaq"], [/^US\s?500|^S&P/, "S&P 500"], [/^US\s?30|^D[O0]W/, "Dow"], [/^(DE|GER)\s?[34]0|^DAX/, "DAX"], [/^G[O0]LD|^XAU/, "Gold"],
+    [/^(JP|JAP|JPN)\s?225|^NIKKEI/, "Nikkei"], [/^HK(\.|\s?\d|$)|^HANG\s?SENG|^HSI$/, "Hang Seng"]].find(([re]) => re.test(u));
   if (known) return { cfd: known[1], other: "" };
   return { cfd: /^[A-Z]{2,}\d|^(OIL|SILVER|NATGAS|VIX|BITCOIN|[A-Z]{6}$)/.test(n) ? "Andere" : "Aktie", other: n };
 }
@@ -413,6 +415,16 @@ function openForm(html, save, read = null) {   // read = { kind, fill }: Bild au
   if (inp) inp.onchange = () => { if (inp.files[0]) usePhoto(inp.files[0]); };
   $("#dlg").showModal(); $("#dlg").scrollTop = 0;
 }
+// Tastatur: Das iPhone verkleinert nur den sichtbaren Bereich, nicht das Fenster. Darum das Formular anpassen und das aktive Feld hochschieben.
+const VV = window.visualViewport;
+function fitKeyboard(ev) {
+  const d = $("#dlg"), e = document.activeElement, open = d.open && VV.scale < 1.05 && window.innerHeight - VV.height > 120;
+  d.style.height = open ? `${VV.height}px` : ""; d.style.marginTop = open ? `${VV.offsetTop}px` : "";
+  if (!open || ev?.type === "scroll" || !e?.matches("#form textarea, #form input:not([type=radio]):not([type=file])")) return;
+  const a = e.getBoundingClientRect(), top = $("#form .bar").getBoundingClientRect().bottom, end = d.getBoundingClientRect().bottom;
+  if (a.top < top + 30 || a.bottom > end - 12) d.scrollTop += (a.top + a.bottom) / 2 - (top + end) / 2;
+}
+if (VV) { VV.addEventListener("resize", fitKeyboard); VV.addEventListener("scroll", fitKeyboard); $("#dlg").addEventListener("focusin", () => { fitKeyboard(); setTimeout(fitKeyboard, 400); }); $("#dlg").addEventListener("close", () => fitKeyboard()); }
 async function usePhoto(file, id = null) {   // id: Bild kommt aus dem Eingang
   const f = $("#form"); $("#formErr").textContent = "";
   try {
@@ -490,22 +502,23 @@ function openNew(shot) {
   if (shot) usePhoto(shot.file, shot.id);
 }
 function openFinish(t, shot) {
-  const v = t.profit_eur;
+  const v = t.profit_eur, own = t.error && !ERRORS.includes(t.error);   // own: selbst beschriebener Fehler
   openForm(`${bar(t.close_time ? "Ergebnis ändern" : "Trade beenden")}<p class="lead ${t.direction}"><span>${head(t)}</span></p>
     ${photo(IMGS[t.id]?.ende ? "Neue XTB-Übersicht wählen" : "XTB-Übersicht vom Ende wählen")}${readBox}
     <h3>Ergebnis</h3>${chips("result", RESULTS, v == null ? "" : result(t))}
     ${field("amount", "„Gewinn/Verlust“ aus XTB in Euro", v == null ? "" : num(result(t) === "Break Even" ? v : Math.abs(v)))}
     <h3>Zeiten und Kurse</h3><div class="grid">${field("start_at", "Von", local(from(t)), "time")}${field("end_at", "Bis", local(to(t) || new Date().toISOString()), "time")}
     ${field("entry", "Einstieg", num(t.entry))}${field("exit", "Ausstieg", num(t.exit))}${field("stop", "Stop-Loss am Anfang", num(t.stop))}${field("stop_end", "Stop-Loss am Ende", num(t.stop_end))}${field("target", "Ziel", num(t.target))}<span></span>${euroFields(t)}</div>
-    <h3>Was lief falsch?</h3>${chips("error", ERRORS, t.error)}${comment(t)}${buttons("Speichern")}`, async (f) => {
+    <h3>Was lief falsch?</h3>${chips("error", [...ERRORS, OWN_ERROR], own ? OWN_ERROR : t.error)}<label class="field" id="errorBox" ${own ? "" : "hidden"}><span>Eigene Beschreibung</span><input name="errorText" placeholder="Zum Beispiel: Spread nicht einberechnet" maxlength="80" autocomplete="off" value="${own ? esc(t.error) : ""}"></label>${comment(t)}${buttons("Speichern")}`, async (f) => {
     const res = f.get("result"), raw = String(f.get("amount")).trim().replace(/[−–]/g, "-"), a = raw ? parseNum(raw.replace(/^[+-]/, "")) : null;
     if (!res) throw new Error("Bitte Gewinn, Verlust oder Break Even wählen.");
     if (a == null && (raw || res !== "Break Even")) throw new Error("Bitte den Betrag als Zahl eingeben, zum Beispiel 42,50.");
-    if (!f.get("error")) throw new Error("Bitte einen Fehler oder „Kein Fehler“ wählen.");
+    const error = f.get("error") === OWN_ERROR ? String(f.get("errorText")).trim() : f.get("error");
+    if (!error) throw new Error(f.get("error") ? "Bitte kurz beschreiben, was falsch lief." : "Bitte einen Fehler oder „Kein Fehler“ wählen.");
     const minus = res === "Verlust" || (res === "Break Even" && raw.startsWith("-"));
     const time = (k) => (f.get(k) ? new Date(f.get(k)).toISOString() : undefined);
     if (time("start_at") && time("end_at") && time("end_at") < time("start_at")) throw new Error("„Bis“ liegt vor „Von“. Bitte die Zeiten prüfen.");
-    const done = { ...t, result: res, profit_eur: a ? (minus ? -a : a) : 0, error: f.get("error"), notes: String(f.get("notes")).trim(), close_time: t.close_time || new Date().toISOString(),
+    const done = { ...t, result: res, profit_eur: a ? (minus ? -a : a) : 0, error, notes: String(f.get("notes")).trim(), close_time: t.close_time || new Date().toISOString(),
       start_at: time("start_at"), end_at: time("end_at"), ...numbers(f, { ...PRICES, exit: "Ausstieg", stop_end: "Stop-Loss am Ende" }), ...euros(f) };
     await store(done, "ende");
     return () => openDetail(done);   // danach alles auf einen Blick zeigen
@@ -522,6 +535,7 @@ function openFinish(t, shot) {
     const miss = [["profit", "Betrag"], ["entry", "Einstieg"], ["exit", "Ausstieg"], ["start_at", "Von"], ["end_at", "Bis"]].filter(([k]) => x[k] == null).map(([, l]) => l);
     return miss.length ? `Nicht erkannt: ${miss.join(", ")}. Bitte selbst eintragen.` : "Ausgelesen. Bitte kurz prüfen.";
   } });
+  $$("#form [name=error]").forEach((r) => (r.onchange = () => { $("#errorBox").hidden = r.value !== OWN_ERROR; if (r.value === OWN_ERROR) $("#form [name=errorText]").focus(); }));
   if (shot) usePhoto(shot.file, shot.id);
 }
 const span = (a, b) => { const m = Math.round((new Date(b) - new Date(a)) / 60000), d = Math.floor(m / 1440), h = Math.floor(m / 60) % 24; return [d && `${d} ${d === 1 ? "Tag" : "Tage"}`, h && `${h} ${h === 1 ? "Stunde" : "Stunden"}`, !d && `${m % 60} ${m % 60 === 1 ? "Minute" : "Minuten"}`].filter(Boolean).join(" "); };
