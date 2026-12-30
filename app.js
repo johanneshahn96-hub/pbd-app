@@ -11,7 +11,9 @@ const MARKETS = ["Aktie", "DAX", "S&P 500", "Nasdaq", "Dow", "Nikkei", "Hang Sen
 const REASONS = ["Ausbruch", "Rücksetzer im Trend", "Umkehr", "Sonstiges"];
 const NO_ERROR = "Kein Fehler";
 const ERRORS = [NO_ERROR, "Kein Plan", "Stop-Loss verschoben", "Zu früh raus", "Zu spät raus", "Aus Ärger"];
-const OWN_ERROR = "Sonstiges";   // öffnet ein Textfeld, gespeichert wird der eigene Text in error
+const OWN_ERROR = "Sonstiges";   // mit Hinweis, gespeichert als „Sonstiges: Hinweis“, zählt in der Auswertung als eine Fehlerart
+const errorKind = (t) => (!t.error || ERRORS.includes(t.error) ? t.error : OWN_ERROR);
+const errorHint = (t) => (errorKind(t) === OWN_ERROR ? t.error.replace(/^Sonstiges(: )?/, "") : "");
 const RESULTS = ["Gewinn", "Verlust", "Break Even"];
 const EVEN_EUR = 2;   // bis zu diesem Betrag schlägt die App nach dem Auslesen „Break Even“ vor
 const REVIEW_EVERY = 20;
@@ -333,7 +335,7 @@ function renderStats(c) {
     <div><b class="pos">${avg(win)}</b><span>Gewinn im Schnitt</span></div><div><b class="neg">${avg(los)}</b><span>Verlust im Schnitt</span></div>
     <div><b>${Math.round(100 * clean / c.length)} %</b><span>ohne Fehler</span></div><div><b>${even.length}</b><span>Break Even</span></div></div>
     <p class="muted small">${rest === 0 ? `${c.length} Trades erreicht: Zeit für eine Auswertung mit Claude.` : `Noch ${REVIEW_EVERY - rest} Trades bis zur nächsten Auswertung mit Claude. Einzelne Zeilen mit wenigen Trades sagen noch nichts aus.`}</p>
-    ${group(c, "Fehler", (t) => t.error)}${group(c, "Einstiegsgrund", (t) => t.reason)}${group(c, "Markt", (t) => t.cfd)}${group(c, "Uhrzeit des Einstiegs", (t) => slot(from(t)))}`;
+    ${group(c, "Fehler", errorKind)}${group(c, "Einstiegsgrund", (t) => t.reason)}${group(c, "Markt", (t) => t.cfd)}${group(c, "Uhrzeit des Einstiegs", (t) => slot(from(t)))}`;
 }
 
 // ---------- Strategie: läuft automatisch mit, getrennt von den eigenen Trades
@@ -502,19 +504,20 @@ function openNew(shot) {
   if (shot) usePhoto(shot.file, shot.id);
 }
 function openFinish(t, shot) {
-  const v = t.profit_eur, own = t.error && !ERRORS.includes(t.error);   // own: selbst beschriebener Fehler
+  const v = t.profit_eur, own = errorKind(t) === OWN_ERROR;
   openForm(`${bar(t.close_time ? "Ergebnis ändern" : "Trade beenden")}<p class="lead ${t.direction}"><span>${head(t)}</span></p>
     ${photo(IMGS[t.id]?.ende ? "Neue XTB-Übersicht wählen" : "XTB-Übersicht vom Ende wählen")}${readBox}
     <h3>Ergebnis</h3>${chips("result", RESULTS, v == null ? "" : result(t))}
     ${field("amount", "„Gewinn/Verlust“ aus XTB in Euro", v == null ? "" : num(result(t) === "Break Even" ? v : Math.abs(v)))}
     <h3>Zeiten und Kurse</h3><div class="grid">${field("start_at", "Von", local(from(t)), "time")}${field("end_at", "Bis", local(to(t) || new Date().toISOString()), "time")}
     ${field("entry", "Einstieg", num(t.entry))}${field("exit", "Ausstieg", num(t.exit))}${field("stop", "Stop-Loss am Anfang", num(t.stop))}${field("stop_end", "Stop-Loss am Ende", num(t.stop_end))}${field("target", "Ziel", num(t.target))}<span></span>${euroFields(t)}</div>
-    <h3>Was lief falsch?</h3>${chips("error", [...ERRORS, OWN_ERROR], own ? OWN_ERROR : t.error)}<label class="field" id="errorBox" ${own ? "" : "hidden"}><span>Eigene Beschreibung</span><input name="errorText" placeholder="Zum Beispiel: Spread nicht einberechnet" maxlength="80" autocomplete="off" value="${own ? esc(t.error) : ""}"></label>${comment(t)}${buttons("Speichern")}`, async (f) => {
+    <h3>Was lief falsch?</h3>${chips("error", [...ERRORS, OWN_ERROR], errorKind(t))}<label class="field" id="errorBox" ${own ? "" : "hidden"}><span>Hinweis</span><input name="errorText" placeholder="Zum Beispiel: Spread nicht einberechnet" maxlength="80" autocomplete="off" value="${esc(errorHint(t))}"></label>${comment(t)}${buttons("Speichern")}`, async (f) => {
     const res = f.get("result"), raw = String(f.get("amount")).trim().replace(/[−–]/g, "-"), a = raw ? parseNum(raw.replace(/^[+-]/, "")) : null;
     if (!res) throw new Error("Bitte Gewinn, Verlust oder Break Even wählen.");
     if (a == null && (raw || res !== "Break Even")) throw new Error("Bitte den Betrag als Zahl eingeben, zum Beispiel 42,50.");
-    const error = f.get("error") === OWN_ERROR ? String(f.get("errorText")).trim() : f.get("error");
-    if (!error) throw new Error(f.get("error") ? "Bitte kurz beschreiben, was falsch lief." : "Bitte einen Fehler oder „Kein Fehler“ wählen.");
+    const hint = String(f.get("errorText")).trim(), error = f.get("error") === OWN_ERROR ? `${OWN_ERROR}: ${hint}` : f.get("error");
+    if (!error) throw new Error("Bitte einen Fehler oder „Kein Fehler“ wählen.");
+    if (f.get("error") === OWN_ERROR && !hint) throw new Error("Bitte beim Hinweis kurz beschreiben, was falsch lief.");
     const minus = res === "Verlust" || (res === "Break Even" && raw.startsWith("-"));
     const time = (k) => (f.get(k) ? new Date(f.get(k)).toISOString() : undefined);
     if (time("start_at") && time("end_at") && time("end_at") < time("start_at")) throw new Error("„Bis“ liegt vor „Von“. Bitte die Zeiten prüfen.");
@@ -550,7 +553,7 @@ async function openDetail(t) {
     <div class="main"><p class="res"><small>Ergebnis</small>${t.close_time ? `<b class="${resCls(t)}">${euro(t.profit_eur)}</b><span>${result(t)}</span>` : `<b class="even">läuft</b>`}</p>${plan(t)}
     <p class="say"><small>Einstiegsgrund</small>${esc(t.reason)}</p><p class="say note"><small>Kommentar</small>${t.notes ? esc(t.notes) : `<span class="muted">Kein Kommentar</span>`}</p></div>
     ${thumbs(t)}<p class="err" id="imgErr" role="alert"></p>
-    <h3 class="rest">Weitere Angaben</h3><dl>${row("Was lief falsch", esc(t.error))}${row("Von", fullTime(from(t)))}${row("Bis", t.close_time ? fullTime(to(t)) : "läuft noch")}${row("Dauer", t.close_time ? span(from(t), to(t)) : null)}
+    <h3 class="rest">Weitere Angaben</h3><dl>${row("Was lief falsch", esc(errorKind(t)))}${row("Hinweis", esc(errorHint(t)))}${row("Von", fullTime(from(t)))}${row("Bis", t.close_time ? fullTime(to(t)) : "läuft noch")}${row("Dauer", t.close_time ? span(from(t), to(t)) : null)}
     ${row("Einstieg", p(t.entry) ?? "nicht erfasst")}${row("Ausstieg", p(t.exit))}${row("Stop-Loss", p(t.stop) ?? "nicht erfasst")}${row("Stop-Loss am Ende", t.stop_end != null && t.stop_end !== t.stop ? p(t.stop_end) : null)}${row("Ziel", p(t.target) ?? "nicht erfasst")}</dl>
     ${have.einstieg ? "" : photo("Chart vom Start ergänzen")}
     <div class="row"><button type="button" id="edit" class="primary">${t.close_time ? "Ergebnis ändern" : "Trade beenden"}</button><button type="button" id="del" class="danger">Löschen</button></div>`, null);
