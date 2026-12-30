@@ -10,7 +10,7 @@ const STRAT_API = API.replace("pbd-api", "pbd-strategie");   // mitlaufende Stra
 const MARKETS = ["Aktie", "DAX", "S&P 500", "Nasdaq", "Dow", "Nikkei", "Hang Seng", "Gold", "Andere"];
 const REASONS = ["Ausbruch", "Rücksetzer im Trend", "Umkehr", "Sonstiges"];
 const NO_ERROR = "Kein Fehler";
-const ERRORS = [NO_ERROR, "Kein Plan", "Stop-Loss verschoben", "Zu früh raus", "Zu spät raus", "Aus Ärger"];
+const ERRORS = [NO_ERROR, "Kein Plan", "Falscher Einstieg", "Stop-Loss verschoben", "Zu früh raus", "Zu spät raus", "Aus Ärger"];
 const OWN_ERROR = "Sonstiges";   // mit Hinweis, gespeichert als „Sonstiges: Hinweis“, zählt in der Auswertung als eine Fehlerart
 const errorKind = (t) => (!t.error || ERRORS.includes(t.error) ? t.error : OWN_ERROR);
 const errorHint = (t) => (errorKind(t) === OWN_ERROR ? t.error.replace(/^Sonstiges(: )?/, "") : "");
